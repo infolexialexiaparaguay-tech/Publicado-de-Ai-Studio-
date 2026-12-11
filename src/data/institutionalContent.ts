@@ -15,6 +15,13 @@ export const ARCHITECTURAL_MEDIA = {
   despachoTecnologia: despachoTecnologiaImg,
 } as const;
 
+export const OFFICIAL_LOGOS = {
+  light:
+    '/assets/aistudio/Meta_AI_AQOzA-CrZMYdWFI7pJosAXpQzq3FsF8JgOKV2p33iGFDqIVEIG_SG2WW7jHoUlXeGvhizu1zgSpXODffQRhE_ZpB_20261211_002405_c06493ed.jpg',
+  dark:
+    '/assets/aistudio/Meta_AI_AQNuvHXQBm0YaEupXcPh52oAD787of2Wf_gz81EjbhSyaSCarz711G0yEgeq-yzQq-1Qf1hjNCR4tVcM7ZSBm5et_20261211_002412_67a0eb12.jpg',
+} as const;
+
 export const HERO_PILLARS = [
   {
     index: '01',
@@ -33,6 +40,114 @@ export const HERO_PILLARS = [
     title: 'Gestión jurídica integral: productividad profesional',
     description:
       'Centralización de causas, plazos procesales, clientes, documentos y operación del estudio en un entorno diseñado para el rigor forense.',
+  },
+];
+
+export interface CoreCapability {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  workspaceTarget: WorkspaceSectionId;
+}
+
+export const ECOSYSTEM_CAPABILITIES: CoreCapability[] = [
+  {
+    id: 'ia-juridica',
+    code: '01',
+    title: 'IA Jurídica',
+    description:
+      'Razonamiento asistido en 14 fueros paraguayos con citas trazables y memoria contextual por expediente.',
+    workspaceTarget: 'chat',
+  },
+  {
+    id: 'investigacion-legal',
+    code: '02',
+    title: 'Investigación Legal',
+    description:
+      'Búsqueda articulada de códigos vigentes, fallos por Sala de la CSJ y fuentes oficiales BACN y PJ.',
+    workspaceTarget: 'investigacion',
+  },
+  {
+    id: 'redaccion-inteligente',
+    code: '03',
+    title: 'Redacción Inteligente',
+    description:
+      'Estructuración de demandas, contestaciones y contratos en formato A4 forense sin datos inventados.',
+    workspaceTarget: 'redactor',
+  },
+  {
+    id: 'gestion-juridica',
+    code: '04',
+    title: 'Gestión Jurídica',
+    description:
+      'Control de causas, clientes CRM, plazos procesales CPC 2026 y liquidaciones laborales en Guaraníes.',
+    workspaceTarget: 'expedientes',
+  },
+  {
+    id: 'automatizacion',
+    code: '05',
+    title: 'Automatización',
+    description:
+      'Reglas de vencimientos judiciales, alertas en tiempo real e integridad criptográfica SHA-256.',
+    workspaceTarget: 'automatizaciones',
+  },
+];
+
+export interface UseCaseProfile {
+  id: string;
+  audience: string;
+  title: string;
+  summary: string;
+  workflow: string;
+  workspaceTarget: WorkspaceSectionId;
+}
+
+export const USE_CASES: UseCaseProfile[] = [
+  {
+    id: 'abogados',
+    audience: 'Ejercicio independiente',
+    title: 'Abogados',
+    summary:
+      'Consultas normativas precisas, redacción forense en minutos y cómputo exacto de plazos CPC 2026 desde escritorio o móvil.',
+    workflow: 'Chat Jurídico · Redactor A4 · Plazos',
+    workspaceTarget: 'chat',
+  },
+  {
+    id: 'estudios-juridicos',
+    audience: 'Despachos y sociedades',
+    title: 'Estudios Jurídicos',
+    summary:
+      'Centralización de expedientes, directorio de clientes, asignación de diligencias y memoria jurídica aislada por causa.',
+    workflow: 'Expedientes · CRM · Tareas del Estudio',
+    workspaceTarget: 'expedientes',
+  },
+  {
+    id: 'empresas',
+    audience: 'Gerencias legales y compliance',
+    title: 'Empresas',
+    summary:
+      'Revisión preventiva de contratos civiles y laborales, detección de cláusulas abusivas y cálculo de contingencias en Gs.',
+    workflow: 'Visor IA · SHA-256 · Liquidación Gs.',
+    workspaceTarget: 'documentos',
+  },
+  {
+    id: 'estudiantes',
+    audience: 'Formación e investigación',
+    title: 'Estudiantes',
+    summary:
+      'Casos prácticos guiados por materia, lectura comparada de artículos vigentes y preparación doctrinal estructurada.',
+    workflow: 'Academia Jurídica · Biblioteca Normativa',
+    workspaceTarget: 'investigacion',
+  },
+  {
+    id: 'instituciones',
+    audience: 'Sector público y auditoría',
+    title: 'Instituciones',
+    summary:
+      'Trazabilidad documental auditable, verificación contra repositorios oficiales BACN/PJ/CSJ y arquitectura API extensible.',
+    workflow: 'Centro de Auditoría · Integraciones',
+    workspaceTarget: 'audit',
   },
 ];
 
@@ -111,7 +226,9 @@ export type ModuleCategory =
   | 'Todos'
   | 'IA y Conocimiento'
   | 'Documentos y Redacción'
-  | 'Gestión y Seguridad';
+  | 'Gestión Jurídica'
+  | 'Automatización'
+  | 'Seguridad e Infraestructura';
 
 export interface PlatformModule {
   number: string;
@@ -121,7 +238,8 @@ export interface PlatformModule {
   operationalBadge: 'Operativo' | 'Parcialmente operativo' | 'Pendiente de configuración externa';
   workspaceTarget: WorkspaceSectionId;
   description: string;
-  image?: string;
+  image: string;
+  featured?: boolean;
 }
 
 export const PLATFORM_MODULES: PlatformModule[] = [
@@ -135,6 +253,7 @@ export const PLATFORM_MODULES: PlatformModule[] = [
     description:
       'Asistente especializado en Derecho paraguayo para consulta normativa, interpretación jurídica y apoyo en estrategia procesal con trazabilidad.',
     image: ARCHITECTURAL_MEDIA.despachoTecnologia,
+    featured: true,
   },
   {
     number: '02',
@@ -146,6 +265,7 @@ export const PLATFORM_MODULES: PlatformModule[] = [
     description:
       'Repositorio estructurado con códigos nacionales, leyes especiales y enlace directo a fuentes oficiales de la República del Paraguay.',
     image: ARCHITECTURAL_MEDIA.bibliotecaJuridica,
+    featured: true,
   },
   {
     number: '03',
@@ -156,6 +276,8 @@ export const PLATFORM_MODULES: PlatformModule[] = [
     workspaceTarget: 'investigacion',
     description:
       'Organización temática de fallos y acuerdos de la Corte Suprema de Justicia y tribunales de apelación para respaldo argumentativo.',
+    image: ARCHITECTURAL_MEDIA.palacioJusticia,
+    featured: true,
   },
   {
     number: '04',
@@ -166,37 +288,41 @@ export const PLATFORM_MODULES: PlatformModule[] = [
     workspaceTarget: 'redactor',
     description:
       'Estructuración asistida de demandas, contestaciones y escritos judiciales adaptados a las formalidades de la práctica forense paraguaya.',
+    image: ARCHITECTURAL_MEDIA.palacioJusticia,
   },
   {
     number: '05',
     title: 'Gestión de Expedientes y Causas',
-    category: 'Gestión y Seguridad',
+    category: 'Gestión Jurídica',
     status: 'Núcleo operativo',
     operationalBadge: 'Operativo',
     workspaceTarget: 'expedientes',
     description:
       'Centralización de carátulas, juzgados, turnos, partes intervinientes e historial cronológico de actuaciones procesales.',
     image: ARCHITECTURAL_MEDIA.tribunalSala,
+    featured: true,
   },
   {
     number: '06',
     title: 'Clientes y CRM Jurídico',
-    category: 'Gestión y Seguridad',
+    category: 'Gestión Jurídica',
     status: 'Arquitectura integrada',
     operationalBadge: 'Operativo',
     workspaceTarget: 'expedientes',
     description:
       'Registro ordenado de personas físicas y jurídicas vinculadas a causas, consultas previas y documentación respaldatoria.',
+    image: ARCHITECTURAL_MEDIA.despachoTecnologia,
   },
   {
     number: '07',
     title: 'Agenda y Plazos Procesales',
-    category: 'Gestión y Seguridad',
+    category: 'Gestión Jurídica',
     status: 'Núcleo operativo',
     operationalBadge: 'Operativo',
     workspaceTarget: 'herramientas',
     description:
       'Cómputo de términos conforme al Código Procesal Civil, exclusión de días inhábiles y feriados judiciales del calendario oficial.',
+    image: ARCHITECTURAL_MEDIA.congresoNacional,
   },
   {
     number: '08',
@@ -207,6 +333,7 @@ export const PLATFORM_MODULES: PlatformModule[] = [
     workspaceTarget: 'documentos',
     description:
       'Organización segura de archivos, contratos, cédulas de notificación y piezas procesales asociadas directamente a cada carpeta.',
+    image: ARCHITECTURAL_MEDIA.bibliotecaJuridica,
   },
   {
     number: '09',
@@ -222,12 +349,13 @@ export const PLATFORM_MODULES: PlatformModule[] = [
   {
     number: '10',
     title: 'Calculadora Jurídica',
-    category: 'Gestión y Seguridad',
+    category: 'Gestión Jurídica',
     status: 'Núcleo operativo',
     operationalBadge: 'Operativo',
     workspaceTarget: 'herramientas',
     description:
       'Cálculo de liquidaciones laborales en Guaraníes (preaviso, antigüedad, aguinaldo proporcional) y cómputo de plazos judiciales.',
+    image: ARCHITECTURAL_MEDIA.tribunalSala,
   },
   {
     number: '11',
@@ -238,26 +366,29 @@ export const PLATFORM_MODULES: PlatformModule[] = [
     workspaceTarget: 'documentos',
     description:
       'Verificación de integridad SHA-256 en navegador y capa preparada para flujos de firma electrónica cualificada bajo Ley 4017/10 y 6822/21.',
+    image: ARCHITECTURAL_MEDIA.arquitecturaTech,
   },
   {
     number: '12',
     title: 'Administración del Estudio Jurídico',
-    category: 'Gestión y Seguridad',
+    category: 'Gestión Jurídica',
     status: 'Arquitectura integrada',
     operationalBadge: 'Parcialmente operativo',
     workspaceTarget: 'expedientes',
     description:
       'Coordinación interna de equipos legales, asignación de responsabilidades por expediente y control operativo del despacho.',
+    image: ARCHITECTURAL_MEDIA.despachoTecnologia,
   },
   {
     number: '13',
     title: 'Automatización Jurídica',
-    category: 'Gestión y Seguridad',
+    category: 'Automatización',
     status: 'Arquitectura integrada',
     operationalBadge: 'Parcialmente operativo',
     workspaceTarget: 'automatizaciones',
     description:
       'Orquestación de recordatorios de vencimientos, alertas procesales y flujos de contacto y notificación.',
+    image: ARCHITECTURAL_MEDIA.arquitecturaTech,
   },
   {
     number: '14',
@@ -273,12 +404,13 @@ export const PLATFORM_MODULES: PlatformModule[] = [
   {
     number: '15',
     title: 'Administración y Seguridad',
-    category: 'Gestión y Seguridad',
+    category: 'Seguridad e Infraestructura',
     status: 'Arquitectura integrada',
     operationalBadge: 'Parcialmente operativo',
     workspaceTarget: 'configuracion',
     description:
       'Gobierno de sesión, estado real de integraciones técnicas, preparación para aislamiento RLS y trazabilidad operativa.',
+    image: ARCHITECTURAL_MEDIA.palacioJusticia,
   },
 ];
 

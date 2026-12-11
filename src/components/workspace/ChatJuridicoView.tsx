@@ -17,7 +17,8 @@ import { MATERIAS } from '../../data/legalData';
 import { ARCHITECTURAL_MEDIA, RAG_STEPS } from '../../data/institutionalContent';
 import { buildApiEndpoint, INTEGRATION_CONFIG, type WorkspaceSectionId } from '../../config/integration';
 import { WorkspaceVisualHeader } from './WorkspaceVisualHeader';
-import type { CaseRecord, ChatConversation, ChatMessage } from './workspaceTypes';
+import { persistenceService } from '../../services/persistence';
+import type { CaseRecord, ChatConversation, ChatMessage, RagTraceInfo } from './workspaceTypes';
 
 interface ChatJuridicoViewProps {
   materia: string;
@@ -30,8 +31,6 @@ interface ChatJuridicoViewProps {
   onNavigateSection: (section: WorkspaceSectionId) => void;
   onBackToHome?: () => void;
 }
-
-const STORAGE_KEY = 'lexiaparaguay_chat_conversations_v1';
 
 function createInitialConversation(materia: string): ChatConversation {
   return {
@@ -60,13 +59,8 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   const [selectedRagStep, setSelectedRagStep] = useState(0);
 
   const [conversations, setConversations] = useState<ChatConversation[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as ChatConversation[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
+    const parsed = persistenceService.readSync<ChatConversation[]>('conversations', []);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     return [createInitialConversation('Laboral')];
   });
 
@@ -76,6 +70,9 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   const [attachedDocName, setAttachedDocName] = useState<string | null>(null);
   const [attachedDocText, setAttachedDocText] = useState<string>('');
   const [isTyping, setIsTyping] = useState(false);
+  const [streamStageText, setStreamStageText] = useState<string>('Iniciando consulta jurídica...');
+  const [streamingDraftText, setStreamingDraftText] = useState<string>('');
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -86,14 +83,36 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   const activeExpediente = expedientes.find((e) => e.id === activeExpedienteId) || null;
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations.slice(0, 20)));
-    } catch {}
+    let active = true;
+    void persistenceService.hydrate<ChatConversation[]>('conversations').then((remote) => {
+      if (active && Array.isArray(remote) && remote.length > 0) {
+        setConversations(remote);
+        setActiveConvId(remote[0].id);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    persistenceService.write('conversations', conversations.slice(0, 20));
   }, [conversations]);
 
   useEffect(() => {
+    if (!isTyping) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isTyping]);
+
+  useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [currentMessages.length, isTyping]);
+  }, [currentMessages.length, isTyping, streamingDraftText]);
 
   const sendMessage = async (textOverride?: string) => {
     const query = (textOverride ?? chatInput).trim();
@@ -128,41 +147,22 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
 
     if (!textOverride) setChatInput('');
     setIsTyping(true);
+    setStreamingDraftText('');
+    setStreamStageText(`Consultando índice normativo en ${materia}...`);
 
     const expedienteContext = activeExpediente
       ? `Expediente: ${activeExpediente.expediente} | Carátula: ${activeExpediente.caratula} | Juzgado: ${activeExpediente.juzgado} | Fuero: ${activeExpediente.fuero} | Estado: ${activeExpediente.estado} | Notas: ${activeExpediente.notasMemoria}`
       : '';
 
-    try {
-      const response = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.chat), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: nextMessages.filter((m) => !m.isError),
-          materia,
-          mode,
-          documentContext: attachedDocText,
-          expedienteContext,
-        }),
-      });
+    const requestBody = {
+      messages: nextMessages.filter((m) => !m.isError),
+      materia,
+      mode,
+      documentContext: attachedDocText,
+      expedienteContext,
+    };
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const errMsg =
-          data?.error ||
-          `No se pudo completar la consulta en el servidor (HTTP ${response.status}).`;
-        throw new Error(errMsg);
-      }
-
-      const aiMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
-        role: 'ai',
-        text: data.text,
-        citation: data.citation,
-        materia: data.materia || materia,
-        modelUsed: data.modelUsed,
-      };
-
+    const appendAiMessage = (aiMsg: ChatMessage) => {
       if (isTemporaryMode) {
         setTempMessages((prev) => [...prev, aiMsg]);
       } else {
@@ -174,33 +174,120 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
           )
         );
       }
+    };
+
+    try {
+      const streamRes = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.chatStream), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+      });
+
+      const contentType = streamRes.headers.get('content-type') || '';
+
+      if (streamRes.ok && contentType.includes('text/event-stream') && streamRes.body) {
+        const reader = streamRes.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let finalPayload: {
+          text?: string;
+          citation?: ChatMessage['citation'];
+          materia?: string;
+          modelUsed?: string;
+          ragTrace?: RagTraceInfo;
+        } | null = null;
+        let streamedSoFar = '';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split('\n\n');
+          buffer = events.pop() || '';
+
+          for (const rawEvent of events) {
+            const lines = rawEvent.split('\n');
+            let eventType = 'message';
+            let dataStr = '';
+            for (const line of lines) {
+              if (line.startsWith('event:')) eventType = line.slice(6).trim();
+              if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+            }
+            if (!dataStr) continue;
+            const parsed = JSON.parse(dataStr);
+
+            if (eventType === 'status') {
+              if (parsed.message) setStreamStageText(parsed.message);
+            } else if (eventType === 'chunk') {
+              const delta = String(parsed.delta || '');
+              streamedSoFar += delta;
+              setStreamingDraftText(streamedSoFar);
+            } else if (eventType === 'done') {
+              finalPayload = parsed;
+            } else if (eventType === 'error') {
+              throw new Error(parsed.error || 'Error en transmisión de respuesta jurídica.');
+            }
+          }
+        }
+
+        const resolvedText = finalPayload?.text || streamedSoFar.trim();
+        if (!resolvedText) {
+          throw new Error('El modelo no devolvió contenido legible para esta consulta.');
+        }
+
+        appendAiMessage({
+          id: `a-${Date.now()}`,
+          role: 'ai',
+          text: resolvedText,
+          citation: finalPayload?.citation,
+          materia: finalPayload?.materia || materia,
+          modelUsed: finalPayload?.modelUsed,
+          ragTrace: finalPayload?.ragTrace,
+        });
+      } else {
+        if (!streamRes.ok) {
+          const errData = await streamRes.json().catch(() => ({}));
+          throw new Error(
+            errData?.error || `No se pudo completar la consulta en el servidor (HTTP ${streamRes.status}).`
+          );
+        }
+        const fallbackRes = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.chat), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
+        });
+        const data = await fallbackRes.json().catch(() => ({}));
+        if (!fallbackRes.ok) {
+          throw new Error(
+            data?.error || `No se pudo completar la consulta en el servidor (HTTP ${fallbackRes.status}).`
+          );
+        }
+        appendAiMessage({
+          id: `a-${Date.now()}`,
+          role: 'ai',
+          text: data.text,
+          citation: data.citation,
+          materia: data.materia || materia,
+          modelUsed: data.modelUsed,
+          ragTrace: data.ragTrace,
+        });
+      }
     } catch (err: unknown) {
       const message =
         err instanceof Error
           ? err.message
           : 'Error de conexión con el servicio de IA jurídica.';
 
-      const errorMsg: ChatMessage = {
+      appendAiMessage({
         id: `err-${Date.now()}`,
         role: 'ai',
         isError: true,
         materia,
         text: `No fue posible obtener respuesta del motor de IA en este momento: ${message}\n\nPuedes verificar la configuración de GEMINI_API_KEY en Seguridad e Integraciones o consultar directamente los códigos vigentes indexados en la Biblioteca Normativa.`,
-      };
-
-      if (isTemporaryMode) {
-        setTempMessages((prev) => [...prev, errorMsg]);
-      } else {
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === activeConv.id
-              ? { ...c, updatedAt: new Date().toISOString(), messages: [...nextMessages, errorMsg] }
-              : c
-          )
-        );
-      }
+      });
     } finally {
       setIsTyping(false);
+      setStreamingDraftText('');
     }
   };
 
@@ -289,7 +376,6 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Encabezado Fotográfico Institucional */}
       <WorkspaceVisualHeader
         eyebrow="Módulo 01 · Núcleo Inteligente"
         title="LEXIA AI · Asistencia Jurídica Especializada"
@@ -301,7 +387,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
           <button
             type="button"
             onClick={() => setShowRagPanel((prev) => !prev)}
-            className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-lg border border-[#C0C5CC]/50 bg-[#0A1F3D]/80 text-white text-xs font-semibold hover:bg-[#0A1F3D] hover:border-white transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl border border-white/20 bg-white/[0.06] text-white text-xs font-semibold hover:bg-white/[0.12] transition-colors cursor-pointer"
           >
             <span>Arquitectura RAG (8 etapas)</span>
             {showRagPanel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -309,20 +395,19 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
         }
       />
 
-      {/* Panel Desplegable Institucional de 8 Etapas RAG */}
       {showRagPanel && (
-        <div className="rounded-xl bg-[#0A1F3D] text-white border border-[#292D33] p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/15 pb-4">
+        <div className="rounded-[24px] bg-[#05070F] text-[#F8FAFC] border border-white/15 p-5 sm:p-6 space-y-5 shadow-lg">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/10 pb-4">
             <div>
-              <p className="text-xs font-mono-tech uppercase tracking-wider text-[#C0C5CC]">
+              <p className="text-xs font-mono-tech uppercase tracking-wider text-[#E7C878]">
                 Sistema RAG Jurídico y Compromiso de Trazabilidad
               </p>
-              <h2 className="font-serif-display text-2xl font-semibold mt-0.5">
+              <h2 className="font-serif-display text-2xl font-semibold mt-0.5 text-white">
                 Proceso de razonamiento en 8 etapas
               </h2>
             </div>
-            <p className="text-xs text-[#C0C5CC] max-w-md">
-              LEXIA AI reconoce expresamente cuando carece de fuentes verificables y no sustituye el criterio profesional del abogado.
+            <p className="text-xs text-[#CBD5E1] max-w-md leading-relaxed">
+              Grounding actual activo: índice léxico curado sobre legislación paraguaya + contexto de expediente/documento. Conectores vectoriales externos (Supabase pgvector / Firecrawl / MCP) se activan al cargar credenciales.
             </p>
           </div>
 
@@ -335,32 +420,34 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                     key={item.step}
                     type="button"
                     onClick={() => setSelectedRagStep(idx)}
-                    className={`text-left p-3 rounded-lg border transition-colors cursor-pointer flex items-start gap-2.5 ${
+                    className={`text-left p-3 rounded-xl border transition-colors cursor-pointer flex items-start gap-2.5 ${
                       isActive
-                        ? 'bg-[#181B22] border-[#C0C5CC] text-white'
-                        : 'bg-[#111318]/80 border-white/10 text-[#C0C5CC] hover:text-white hover:border-white/30'
+                        ? 'bg-[#111827] border-[#D6B25E] text-white'
+                        : 'bg-[#0B1020] border-white/10 text-[#94A3B8] hover:text-white hover:border-white/25'
                     }`}
                   >
-                    <span className="font-mono-tech text-xs tabular-nums">{item.step}</span>
+                    <span className="font-mono-tech text-xs tabular-nums text-[#E7C878]">
+                      {item.step}
+                    </span>
                     <span className="text-xs font-medium leading-snug">{item.title}</span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="lg:col-span-5 p-5 rounded-xl bg-[#111318] border border-white/15 flex flex-col justify-between min-h-[160px]">
+            <div className="lg:col-span-5 p-5 rounded-2xl bg-[#0B1020] border border-[#D6B25E]/30 flex flex-col justify-between min-h-[160px]">
               <div>
-                <div className="text-xs font-mono-tech text-[#C0C5CC] uppercase tracking-wider">
+                <div className="text-xs font-mono-tech text-[#E7C878] uppercase tracking-wider">
                   Etapa {activeRagStep.step} de 08
                 </div>
                 <h3 className="font-serif-display text-xl font-semibold text-white mt-1.5">
                   {activeRagStep.title}
                 </h3>
-                <p className="mt-2 text-xs sm:text-sm text-[#E4E7EC] leading-relaxed">
+                <p className="mt-2 text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
                   {activeRagStep.description}
                 </p>
               </div>
-              <div className="mt-4 pt-3 border-t border-white/15 text-xs text-[#C0C5CC] font-mono-tech">
+              <div className="mt-4 pt-3 border-t border-white/10 text-xs text-[#94A3B8] font-mono-tech">
                 Verificación previa a respuesta
               </div>
             </div>
@@ -369,15 +456,14 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
       )}
 
       {/* Workspace Principal del Chat Jurídico */}
-      <div className="bg-white dark:bg-[#111318] text-[#111318] dark:text-white rounded-xl border border-[#E4E7EC] dark:border-[#292D33] overflow-hidden flex flex-col lg:flex-row min-h-[640px] transition-colors">
-        {/* Columna Izquierda: Historial + Materias + Memoria por Expediente */}
-        <aside className="w-full lg:w-[290px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] p-4 flex flex-col gap-4">
+      <div className="lex-card text-[var(--text)] rounded-[28px] overflow-hidden flex flex-col lg:flex-row min-h-[640px] transition-colors">
+        <aside className="w-full lg:w-[290px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--border)] bg-[var(--surface-2)] p-4 flex flex-col gap-4">
           <div className="space-y-2.5">
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={handleNewChat}
-                className="flex-1 h-9 px-3 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition cursor-pointer"
+                className="flex-1 h-10 px-3 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Nuevo chat</span>
@@ -386,10 +472,10 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                 type="button"
                 onClick={() => setIsTemporaryMode((prev) => !prev)}
                 title="Chat efímero: no guarda mensajes en el historial local"
-                className={`h-9 px-3 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                className={`h-10 px-3 rounded-xl border text-xs font-semibold transition cursor-pointer ${
                   isTemporaryMode
-                    ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] border-[#0A1F3D] dark:border-white'
-                    : 'bg-white dark:bg-[#111318] border-[#E4E7EC] dark:border-[#292D33] text-[#475467] dark:text-[#C0C5CC]'
+                    ? 'bg-[#2F5FFF] dark:bg-[#4F7CFF] text-white border-transparent'
+                    : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-2)]'
                 }`}
               >
                 Temporal
@@ -401,10 +487,10 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                 {conversations.map((conv) => (
                   <div
                     key={conv.id}
-                    className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-lg text-xs border transition ${
+                    className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl text-xs border transition ${
                       conv.id === activeConv.id
-                        ? 'bg-white dark:bg-[#111318] border-[#0A1F3D] dark:border-[#C0C5CC] font-semibold'
-                        : 'border-transparent hover:bg-white/70 dark:hover:bg-[#111318]/70 text-[#475467] dark:text-[#C0C5CC]'
+                        ? 'bg-[var(--surface)] border-[#2F5FFF] dark:border-[#D6B25E] font-semibold text-[var(--text)]'
+                        : 'border-transparent hover:bg-[var(--surface)] text-[var(--text-2)]'
                     }`}
                   >
                     <button
@@ -422,7 +508,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                         type="button"
                         onClick={() => handleDeleteConversation(conv.id)}
                         aria-label="Eliminar conversación"
-                        className="text-[#667085] dark:text-[#949CA6] hover:text-red-500 p-0.5 cursor-pointer"
+                        className="text-[var(--text-3)] hover:text-red-500 p-0.5 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -433,14 +519,14 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
             )}
           </div>
 
-          <div className="pt-3 border-t border-[#E4E7EC] dark:border-[#292D33]">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#667085] dark:text-[#949CA6] mb-1.5">
+          <div className="pt-3 border-t border-[var(--border)]">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)] mb-1.5">
               Memoria por expediente
             </label>
             <select
               value={activeExpedienteId || ''}
               onChange={(e) => onSelectExpedienteId(e.target.value || null)}
-              className="w-full h-9 px-2.5 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-white dark:bg-[#111318] text-xs text-[#111318] dark:text-white outline-none cursor-pointer"
+              className="w-full h-10 px-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text)] outline-none cursor-pointer"
             >
               <option value="">Sin expediente vinculado</option>
               {expedientes.map((exp) => (
@@ -451,8 +537,8 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
             </select>
           </div>
 
-          <div className="pt-3 border-t border-[#E4E7EC] dark:border-[#292D33] flex-1 min-h-0 flex flex-col">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#667085] dark:text-[#949CA6] mb-2">
+          <div className="pt-3 border-t border-[var(--border)] flex-1 min-h-0 flex flex-col">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)] mb-2">
               Fueros Paraguayos ({MATERIAS.length})
             </div>
             <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-y-auto lg:max-h-[300px] pb-1">
@@ -461,16 +547,16 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onChangeMateria(item.id)}
-                  className={`text-left px-3 py-2 rounded-lg border transition text-xs shrink-0 lg:shrink cursor-pointer ${
+                  className={`text-left px-3 py-2 rounded-xl border transition text-xs shrink-0 lg:shrink cursor-pointer ${
                     materia === item.id
-                      ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] border-[#0A1F3D] dark:border-white'
-                      : 'bg-white dark:bg-[#111318] border-[#E4E7EC] dark:border-[#292D33] text-[#111318] dark:text-white hover:border-[#C0C5CC]'
+                      ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] border-transparent font-semibold'
+                      : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text)] hover:border-[var(--border-2)]'
                   }`}
                 >
                   <div className="font-semibold">{item.id}</div>
                   <div
                     className={`text-[10.5px] truncate ${
-                      materia === item.id ? 'opacity-80' : 'text-[#667085] dark:text-[#949CA6]'
+                      materia === item.id ? 'opacity-80' : 'text-[var(--text-3)]'
                     }`}
                   >
                     {item.desc}
@@ -482,22 +568,22 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
         </aside>
 
         {/* Columna Principal del Chat */}
-        <div className="flex-1 flex flex-col min-w-0">
-          <div className="p-4 border-b border-[#E4E7EC] dark:border-[#292D33] flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#111318]">
+        <div className="flex-1 flex flex-col min-w-0 bg-[var(--surface)]">
+          <div className="p-4 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-[#0A1F3D] text-white grid place-items-center shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-[#0B1020] text-[#E7C878] border border-white/10 grid place-items-center shrink-0">
                 <Sparkles className="w-4 h-4" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <div className="font-serif-display text-lg font-semibold truncate flex items-center gap-2">
+                <div className="font-serif-display text-lg font-semibold truncate flex items-center gap-2 text-[var(--text)]">
                   <span>LEXIA AI · {materia}</span>
                   {isTemporaryMode && (
-                    <span className="font-sans-body text-[11px] text-[#667085] dark:text-[#C0C5CC] font-normal">
+                    <span className="font-sans-body text-[11px] text-[var(--text-3)] font-normal">
                       · Sesión temporal
                     </span>
                   )}
                 </div>
-                <div className="text-xs text-[#667085] dark:text-[#949CA6] truncate">
+                <div className="text-xs text-[var(--text-3)] truncate">
                   {activeExpediente
                     ? `Contexto activo: ${activeExpediente.expediente} (${activeExpediente.fuero})`
                     : 'Asistencia jurídica especializada en Derecho paraguayo'}
@@ -506,16 +592,16 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <div className="flex bg-[#F6F7F9] dark:bg-[#181B22] p-0.5 rounded-lg border border-[#E4E7EC] dark:border-[#292D33]">
+              <div className="flex bg-[var(--surface-2)] p-1 rounded-xl border border-[var(--border)]">
                 {(['Fast', 'Pro', 'Research'] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
                     onClick={() => setMode(m)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
                       mode === m
-                        ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318]'
-                        : 'text-[#475467] dark:text-[#C0C5CC] hover:text-[#111318] dark:hover:text-white'
+                        ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F]'
+                        : 'text-[var(--text-2)] hover:text-[var(--text)]'
                     }`}
                   >
                     {m}
@@ -527,7 +613,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                 type="button"
                 onClick={handleExportConversation}
                 disabled={currentMessages.length === 0}
-                className="h-8 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] text-xs font-medium text-[#475467] dark:text-[#C0C5CC] hover:text-[#111318] dark:hover:text-white inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                className="h-9 px-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-medium text-[var(--text-2)] hover:text-[var(--text)] inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Exportar</span>
@@ -535,13 +621,13 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-[#F6F7F9]/60 dark:bg-[#181B22]/40">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-[var(--bg)]">
             {currentMessages.length === 0 && (
-              <div className="max-w-xl mx-auto my-8 p-6 sm:p-7 rounded-xl bg-white dark:bg-[#111318] border border-[#E4E7EC] dark:border-[#292D33] text-center space-y-3">
-                <p className="font-serif-display text-2xl sm:text-3xl font-semibold">
+              <div className="max-w-xl mx-auto my-8 p-6 sm:p-8 rounded-[24px] lex-card text-center space-y-3">
+                <p className="font-serif-display text-2xl sm:text-3xl font-semibold text-[var(--text)]">
                   Consulta Jurídica en {materia}
                 </p>
-                <p className="text-xs sm:text-sm text-[#475467] dark:text-[#C0C5CC] leading-relaxed">
+                <p className="text-xs sm:text-sm text-[var(--text-2)] leading-relaxed">
                   Formula una consulta sobre legislación paraguaya, adjunta el texto de un documento o
                   vincula un expediente. LEXIA AI asiste tu análisis sin sustituir tu criterio
                   profesional ni inventar normas.
@@ -556,7 +642,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                       key={suggestion}
                       type="button"
                       onClick={() => void sendMessage(suggestion)}
-                      className="text-xs px-3 py-2 rounded-lg bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC] transition cursor-pointer"
+                      className="text-xs px-3.5 py-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] hover:border-[#2F5FFF] dark:hover:border-[#D6B25E] text-[var(--text)] transition cursor-pointer"
                     >
                       {suggestion}
                     </button>
@@ -571,18 +657,18 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                 className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[90%] md:max-w-[78%] rounded-xl px-4 py-3 text-sm leading-relaxed ${
+                  className={`max-w-[90%] md:max-w-[78%] rounded-2xl px-4 py-3.5 text-sm leading-relaxed ${
                     msg.role === 'user'
-                      ? 'bg-[#0A1F3D] text-white'
+                      ? 'bg-[#0B1020] dark:bg-[#2F5FFF] text-white shadow-sm'
                       : msg.isError
-                      ? 'bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700/60 text-amber-900 dark:text-amber-100'
-                      : 'bg-white dark:bg-[#111318] border border-[#E4E7EC] dark:border-[#292D33] text-[#111318] dark:text-white'
+                      ? 'bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/60 text-amber-950 dark:text-amber-100'
+                      : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] shadow-sm'
                   }`}
                 >
                   {msg.role === 'ai' && (
                     <div className="flex items-center justify-between gap-2 mb-1.5 text-xs">
-                      <div className="flex items-center gap-2 text-[#667085] dark:text-[#949CA6]">
-                        <span className="font-semibold text-[#111318] dark:text-white">
+                      <div className="flex items-center gap-2 text-[var(--text-3)]">
+                        <span className="font-semibold text-[var(--text)]">
                           {msg.isError ? 'Aviso del sistema' : `LEXIA AI · ${msg.materia || materia}`}
                         </span>
                         {msg.modelUsed && (
@@ -593,7 +679,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleCopyText(msg.id, msg.text)}
-                          className="inline-flex items-center gap-1 text-[#667085] dark:text-[#949CA6] hover:text-[#111318] dark:hover:text-white cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[var(--text-3)] hover:text-[var(--text)] cursor-pointer"
                         >
                           <Copy className="w-3 h-3" />
                           <span>{copiedId === msg.id ? 'Copiado' : 'Copiar'}</span>
@@ -605,18 +691,18 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                   <div className="whitespace-pre-line">{msg.text}</div>
 
                   {msg.isError && (
-                    <div className="mt-3 pt-2 border-t border-amber-200 dark:border-amber-800/50 flex flex-wrap gap-2">
+                    <div className="mt-3 pt-2 border-t border-amber-300/60 dark:border-amber-800/50 flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => onNavigateSection('biblioteca')}
-                        className="text-xs px-3 py-1.5 rounded-lg bg-[#0A1F3D] text-white font-semibold cursor-pointer"
+                        className="text-xs px-3 py-1.5 rounded-xl bg-[#0B1020] text-white font-semibold cursor-pointer"
                       >
                         Abrir Biblioteca Normativa →
                       </button>
                       <button
                         type="button"
                         onClick={() => onNavigateSection('configuracion')}
-                        className="text-xs px-3 py-1.5 rounded-lg border border-amber-400/60 font-medium cursor-pointer"
+                        className="text-xs px-3 py-1.5 rounded-xl border border-amber-400/60 font-medium cursor-pointer"
                       >
                         Ver estado del servidor
                       </button>
@@ -624,21 +710,32 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                   )}
 
                   {msg.citation && !msg.isError && (
-                    <div className="mt-3 pt-2.5 border-t border-[#E4E7EC] dark:border-[#292D33] flex flex-wrap gap-2 items-center text-xs">
-                      {msg.citation.url && (
-                        <a
-                          href={msg.citation.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC] font-medium"
-                        >
-                          <span>Fuente: {msg.citation.label || 'Portal Oficial PY'} ↗</span>
-                        </a>
-                      )}
-                      {msg.citation.art && (
-                        <span className="font-mono-tech text-[11px] px-2 py-1 rounded-lg bg-[#0A1F3D] text-white font-medium">
-                          {msg.citation.art}
-                        </span>
+                    <div className="mt-3 pt-2.5 border-t border-[var(--border)] space-y-2 text-xs">
+                      <div className="flex flex-wrap gap-2 items-center">
+                        {msg.citation.url && (
+                          <a
+                            href={msg.citation.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] hover:border-[#2F5FFF] dark:hover:border-[#D6B25E] font-medium"
+                          >
+                            <span>Fuente: {msg.citation.label || 'Portal Oficial PY'} ↗</span>
+                          </a>
+                        )}
+                        {msg.citation.art && (
+                          <span className="font-mono-tech text-[11px] px-2.5 py-1 rounded-lg bg-[#0B1020] text-[#E7C878] font-medium">
+                            {msg.citation.art}
+                          </span>
+                        )}
+                      </div>
+
+                      {msg.ragTrace && (
+                        <div className="text-[11px] font-mono-tech text-[var(--text-3)] leading-relaxed">
+                          Grounding: {msg.ragTrace.groundingMode} ({msg.ragTrace.retrievedCount}{' '}
+                          {msg.ragTrace.retrievedCount === 1 ? 'fragmento' : 'fragmentos'})
+                          {msg.ragTrace.retrievedRefs.length > 0 &&
+                            ` · ${msg.ragTrace.retrievedRefs.map((r) => `${r.ley} ${r.numero}`).join(' | ')}`}
+                        </div>
                       )}
                     </div>
                   )}
@@ -648,19 +745,31 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
 
             {isTyping && (
               <div className="flex justify-start">
-                <div className="rounded-xl px-4 py-3 bg-white dark:bg-[#111318] border border-[#E4E7EC] dark:border-[#292D33] text-xs text-[#475467] dark:text-[#C0C5CC]">
-                  Analizando normativa paraguaya y contexto del caso...
+                <div className="max-w-[90%] md:max-w-[78%] rounded-2xl px-4 py-3.5 bg-[var(--surface)] border border-[var(--border)] text-sm space-y-2">
+                  <div className="flex items-center justify-between gap-3 text-xs lex-gold-text font-mono-tech">
+                    <span>{streamStageText}</span>
+                    <span className="tabular-nums">{elapsedSeconds}s</span>
+                  </div>
+                  {streamingDraftText ? (
+                    <div className="whitespace-pre-line text-[var(--text)] leading-relaxed">
+                      {streamingDraftText}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-[var(--text-2)]">
+                      Procesando normativa paraguaya vigente y generando respuesta en tiempo real...
+                    </div>
+                  )}
                 </div>
               </div>
             )}
             <div ref={chatEndRef} />
           </div>
 
-          <div className="p-4 border-t border-[#E4E7EC] dark:border-[#292D33] bg-white dark:bg-[#111318] space-y-2.5">
+          <div className="p-4 border-t border-[var(--border)] bg-[var(--surface)] space-y-2.5">
             {attachedDocName && (
-              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] text-xs">
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] text-xs">
                 <div className="flex items-center gap-2 truncate">
-                  <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
+                  <FilePlus2 className="w-3.5 h-3.5 shrink-0 lex-gold-text" />
                   <span className="truncate font-medium">Documento adjunto: {attachedDocName}</span>
                 </div>
                 <button
@@ -670,7 +779,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                     setAttachedDocText('');
                   }}
                   aria-label="Quitar documento adjunto"
-                  className="text-[#667085] hover:text-[#111318] dark:hover:text-white cursor-pointer"
+                  className="text-[var(--text-3)] hover:text-[var(--text)] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -680,7 +789,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
             <div className="flex items-center gap-2">
               <label
                 title="Adjuntar documento de texto (.txt, .md, .csv) al contexto del chat"
-                className="h-11 w-11 shrink-0 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC] flex items-center justify-center cursor-pointer text-[#475467] dark:text-[#C0C5CC]"
+                className="h-11 w-11 shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-2)] flex items-center justify-center cursor-pointer text-[var(--text-2)]"
               >
                 <Paperclip className="w-4 h-4" />
                 <input
@@ -696,22 +805,22 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                 onChange={(e) => setChatInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void sendMessage()}
                 placeholder={`Consultar sobre ${materia} en Paraguay...`}
-                className="flex-1 min-w-0 h-11 px-4 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] focus:bg-white dark:focus:bg-[#111318] focus:border-[#0A1F3D] dark:focus:border-[#C0C5CC] outline-none text-sm text-[#111318] dark:text-white"
+                className="flex-1 min-w-0 h-11 px-4 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] outline-none text-sm text-[var(--text)]"
               />
 
               <button
                 type="button"
                 onClick={() => void sendMessage()}
                 disabled={isTyping || !chatInput.trim()}
-                className="h-11 px-4 sm:px-5 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold hover:opacity-90 transition cursor-pointer disabled:opacity-40 inline-flex items-center gap-1.5 shrink-0"
+                className="h-11 px-4 sm:px-5 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold hover:opacity-90 transition cursor-pointer disabled:opacity-40 inline-flex items-center gap-1.5 shrink-0"
               >
                 <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Enviar</span>
               </button>
             </div>
 
-            <div className="flex items-center gap-2 text-[11px] text-[#667085] dark:text-[#949CA6]">
-              <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <div className="flex items-center gap-2 text-[11px] text-[var(--text-3)]">
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0 lex-gold-text" aria-hidden="true" />
               <span>
                 Asistencia técnica sujeta a verificación profesional en fuentes oficiales (BACN, PJ y CSJ).
               </span>

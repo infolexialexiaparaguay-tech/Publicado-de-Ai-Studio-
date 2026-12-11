@@ -17,7 +17,8 @@ export type WorkspaceSectionId =
   | 'herramientas'
   | 'automatizaciones'
   | 'modulos'
-  | 'configuracion';
+  | 'configuracion'
+  | 'audit';
 
 export type AppEntryIntent =
   | 'lexia_ai'
@@ -31,17 +32,23 @@ export type AppEntryIntent =
   | 'herramientas'
   | 'investigacion'
   | 'automatizaciones'
-  | 'modulos';
+  | 'modulos'
+  | 'audit';
 
 export interface IntegrationConfig {
   API_URL: string;
   ENDPOINTS: {
     chat: string;
+    chatStream: string;
     panel: string;
+    health: string;
+    state: string;
     analyzeDocument: string;
     draftDocument: string;
     leadWebhook: string;
   };
+  SUPABASE_CLIENT_URL: string;
+  SUPABASE_CLIENT_ANON_KEY: string;
   EXTERNAL_REFERENCE_PORTAL: string;
   SUPABASE_COMPATIBLE: boolean;
   FIREBASE_COMPATIBLE: boolean;
@@ -51,11 +58,17 @@ export const INTEGRATION_CONFIG: IntegrationConfig = {
   API_URL: (import.meta.env.VITE_API_URL as string | undefined)?.trim() || '',
   ENDPOINTS: {
     chat: '/api/chat',
+    chatStream: '/api/chat/stream',
     panel: '/api/panel',
+    health: '/api/health',
+    state: '/api/state',
     analyzeDocument: '/api/analyze-document',
     draftDocument: '/api/draft-document',
     leadWebhook: '/api/lead-webhook',
   },
+  SUPABASE_CLIENT_URL: (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '',
+  SUPABASE_CLIENT_ANON_KEY:
+    (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '',
   EXTERNAL_REFERENCE_PORTAL: 'https://www.bacn.gov.py/leyes-paraguayas',
   SUPABASE_COMPATIBLE: true,
   FIREBASE_COMPATIBLE: true,
@@ -86,6 +99,8 @@ export function mapIntentToWorkspaceSection(intent: AppEntryIntent): WorkspaceSe
       return 'automatizaciones';
     case 'modulos':
       return 'modulos';
+    case 'audit':
+      return 'audit';
     default:
       return 'dashboard';
   }

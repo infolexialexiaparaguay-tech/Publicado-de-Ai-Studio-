@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 
 export interface FAQItem {
@@ -59,7 +59,6 @@ interface FAQFuncionalProps {
 
 export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery }) => {
   const [faqs, setFaqs] = useState<FAQItem[]>(() => {
-    // Check localStorage for admin custom FAQs
     try {
       const stored = localStorage.getItem('lexia_custom_faqs');
       if (stored) {
@@ -74,7 +73,6 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
   const [search, setSearch] = useState('');
   const [openId, setOpenId] = useState<string | null>('faq-1');
 
-  // Track views count in localStorage
   const [views, setViews] = useState<Record<string, number>>(() => {
     try {
       const v = localStorage.getItem('lexia_faq_views');
@@ -84,7 +82,6 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
     }
   });
 
-  // Admin modal state for adding new FAQs from JSON
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [adminJsonInput, setAdminJsonInput] = useState('');
   const [adminError, setAdminError] = useState('');
@@ -94,7 +91,6 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
       setOpenId(null);
     } else {
       setOpenId(id);
-      // increment view count
       const updatedViews = { ...views, [id]: (views[id] || 0) + 1 };
       setViews(updatedViews);
       try {
@@ -115,7 +111,6 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
       const parsed = JSON.parse(adminJsonInput);
       const itemsToAdd: FAQItem[] = Array.isArray(parsed) ? parsed : [parsed];
 
-      // Validate structure
       for (const item of itemsToAdd) {
         if (!item.question || !item.answer) {
           throw new Error('Cada item debe contener al menos "question" y "answer"');
@@ -131,22 +126,23 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
       setShowAdminModal(false);
       setAdminJsonInput('');
       setAdminError('');
-    } catch (err: any) {
-      setAdminError(`Error en el formato JSON: ${err.message}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error en JSON';
+      setAdminError(`Error en el formato JSON: ${msg}`);
     }
   };
 
   return (
-    <section className="bg-white dark:bg-[#181B22] rounded-[20px] border border-[#E4E7EC] dark:border-[#292D33] p-6 md:p-8 shadow-[var(--shadow)] transition-colors">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#E4E7EC] dark:border-[#292D33] pb-5 mb-6">
+    <section className="lex-card rounded-[28px] p-6 md:p-8 transition-colors">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[var(--border)] pb-5 mb-6">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-[#667085] dark:text-[#949CA6]">
+          <p className="text-xs font-mono-tech uppercase tracking-wider lex-gold-text">
             Respuestas Frecuentes
           </p>
-          <h2 className="font-serif-display text-2xl md:text-3xl font-semibold tracking-tight text-[#111318] dark:text-white mt-1">
+          <h2 className="font-serif-display text-2xl md:text-3xl font-semibold tracking-tight text-[var(--text)] mt-1">
             Preguntas frecuentes de la plataforma
           </h2>
-          <p className="text-xs sm:text-sm text-[#475467] dark:text-[#C0C5CC] mt-1">
+          <p className="text-xs sm:text-sm text-[var(--text-2)] mt-1">
             Dudas recurrentes sobre atención, plazos procesales, fueros y confidencialidad.
           </p>
         </div>
@@ -157,13 +153,13 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar pregunta o tema..."
-            className="w-full h-11 pl-4 pr-9 rounded-xl border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#111318] text-sm text-[#111318] dark:text-white placeholder-[#667085] dark:placeholder-[#949CA6] focus:outline-none focus:border-[#0A1F3D] dark:focus:border-[#C0C5CC] transition"
+            className="w-full h-11 pl-4 pr-9 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-sm text-[var(--text)] placeholder-[var(--text-3)] focus:outline-none focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] transition"
           />
           {search && (
             <button
               type="button"
               onClick={() => setSearch('')}
-              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#667085] hover:text-[#111318] dark:hover:text-white text-xs font-bold cursor-pointer"
+              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--text-3)] hover:text-[var(--text)] text-xs font-bold cursor-pointer"
             >
               ✕
             </button>
@@ -171,11 +167,11 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
         </div>
       </div>
 
-      {/* Accordion List with Motion */}
       <div className="space-y-3">
         {filteredFaqs.length === 0 ? (
-          <div className="text-center py-8 text-slate-400 text-[13.5px]">
-            No se encontraron preguntas que coincidan con "<span className="text-slate-700 font-semibold">{search}</span>".
+          <div className="text-center py-8 text-[var(--text-3)] text-sm">
+            No se encontraron preguntas que coincidan con &ldquo;
+            <span className="text-[var(--text)] font-semibold">{search}</span>&rdquo;.
           </div>
         ) : (
           filteredFaqs.map((faq) => {
@@ -185,7 +181,7 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
             return (
               <div
                 key={faq.id}
-                className="border border-[#E4E7EC] dark:border-[#292D33] hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC] rounded-xl transition overflow-hidden bg-white dark:bg-[#111318]"
+                className="border border-[var(--border)] hover:border-[var(--border-2)] rounded-2xl transition overflow-hidden bg-[var(--surface-2)]"
               >
                 <button
                   type="button"
@@ -193,20 +189,20 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
                   className="w-full text-left p-4 md:px-5 flex items-center justify-between gap-4 cursor-pointer focus:outline-none"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="font-semibold text-sm md:text-[15px] text-[#111318] dark:text-white">
+                    <span className="font-semibold text-sm md:text-[15px] text-[var(--text)]">
                       {faq.question}
                     </span>
                     {viewCount > 2 && (
-                      <span className="hidden sm:inline-block text-xs text-[#667085] dark:text-[#949CA6] font-mono-tech">
+                      <span className="hidden sm:inline-block text-xs text-[var(--text-3)] font-mono-tech tabular-nums">
                         · {viewCount} consultas
                       </span>
                     )}
                   </div>
                   <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-sm transition-colors shrink-0 ${
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-sm transition-colors shrink-0 ${
                       isOpen
-                        ? 'bg-[#0A1F3D] text-white dark:bg-white dark:text-[#111318]'
-                        : 'bg-[#F6F7F9] dark:bg-[#181B22] text-[#475467] dark:text-[#C0C5CC]'
+                        ? 'bg-[#0B1020] text-white dark:bg-[#D6B25E] dark:text-[#05070F]'
+                        : 'bg-[var(--surface)] text-[var(--text-2)] border border-[var(--border)]'
                     }`}
                   >
                     {isOpen ? '−' : '+'}
@@ -219,17 +215,17 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
                       exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.2, ease: 'easeInOut' }}
+                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                       className="overflow-hidden"
                     >
-                      <div className="px-5 pb-5 pt-3 text-sm leading-relaxed text-[#475467] dark:text-[#C0C5CC] border-t border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9]/60 dark:bg-[#181B22]/60">
+                      <div className="px-5 pb-5 pt-3 text-sm leading-relaxed text-[var(--text-2)] border-t border-[var(--border)] bg-[var(--surface)]">
                         {faq.answer}
-                        <div className="mt-3 flex items-center justify-between text-xs text-[#667085] dark:text-[#949CA6]">
+                        <div className="mt-3 flex items-center justify-between text-xs text-[var(--text-3)]">
                           <span>Categoría: {faq.categoria}</span>
                           <button
                             type="button"
                             onClick={() => onOpenChatWithQuery && onOpenChatWithQuery(faq.question)}
-                            className="text-[#0A1F3D] dark:text-white hover:underline font-semibold cursor-pointer"
+                            className="text-[#2F5FFF] dark:text-[#E7C878] hover:underline font-semibold cursor-pointer"
                           >
                             Profundizar en LEXIA AI →
                           </button>
@@ -244,15 +240,17 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
         )}
       </div>
 
-      <div className="mt-6 pt-5 border-t border-[#E4E7EC] dark:border-[#292D33] flex flex-col sm:flex-row items-center justify-between gap-3">
+      <div className="mt-6 pt-5 border-t border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => {
             if (onOpenChatWithQuery) {
-              onOpenChatWithQuery('Hola LEXIA AI, necesito orientación jurídica conforme a la legislación paraguaya.');
+              onOpenChatWithQuery(
+                'Hola LEXIA AI, necesito orientación jurídica conforme a la legislación paraguaya.'
+              );
             }
           }}
-          className="w-full sm:w-auto px-5 py-2.5 min-h-[42px] rounded-lg bg-[#0A1F3D] dark:bg-white hover:bg-[#13325f] dark:hover:bg-[#E4E7EC] text-white dark:text-[#111318] font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer"
+          className="w-full sm:w-auto px-5 py-2.5 min-h-[42px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] hover:opacity-90 text-white dark:text-[#05070F] font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer"
         >
           <span>¿No encontraste tu duda? Consultar con LEXIA AI</span>
           <span>→</span>
@@ -261,27 +259,30 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
         <button
           type="button"
           onClick={() => setShowAdminModal(true)}
-          className="text-xs text-[#667085] dark:text-[#949CA6] hover:text-[#111318] dark:hover:text-white underline cursor-pointer"
+          className="text-xs text-[var(--text-3)] hover:text-[var(--text)] underline cursor-pointer"
         >
           Administrar / Agregar FAQs (JSON)
         </button>
       </div>
 
       {showAdminModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#111318] text-[#111318] dark:text-white rounded-xl max-w-lg w-full p-6 shadow-2xl border border-[#E4E7EC] dark:border-[#292D33]">
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="lex-card rounded-[24px] text-[var(--text)] max-w-lg w-full p-6">
             <div className="flex justify-between items-center mb-3">
-              <h3 className="font-semibold text-base">Agregar FAQs desde JSON</h3>
+              <h3 className="font-serif-display text-xl font-semibold">
+                Agregar FAQs desde JSON
+              </h3>
               <button
                 type="button"
                 onClick={() => setShowAdminModal(false)}
-                className="w-8 h-8 rounded-lg bg-[#F6F7F9] dark:bg-[#181B22] text-[#475467] dark:text-[#C0C5CC] grid place-items-center font-bold cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-2)] grid place-items-center font-bold cursor-pointer"
               >
                 ✕
               </button>
             </div>
-            <p className="text-xs text-[#667085] dark:text-[#949CA6] mb-2">
-              Ingresá un objeto JSON o array de FAQs con <code>question</code> y <code>answer</code>:
+            <p className="text-xs text-[var(--text-2)] mb-2">
+              Ingresá un objeto JSON o array de FAQs con <code>question</code> y{' '}
+              <code>answer</code>:
             </p>
             <textarea
               rows={6}
@@ -294,21 +295,23 @@ export const FAQFuncional: React.FC<FAQFuncionalProps> = ({ onOpenChatWithQuery 
     "categoria": "Sedes"
   }
 ]`}
-              className="w-full p-3 font-mono text-[12px] rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full p-3 font-mono-tech text-xs rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] focus:outline-none focus:border-[#2F5FFF] dark:focus:border-[#D6B25E]"
             />
             {adminError && (
               <div className="text-red-500 text-[11px] mt-1 font-semibold">{adminError}</div>
             )}
             <div className="mt-4 flex justify-end gap-2">
               <button
+                type="button"
                 onClick={() => setShowAdminModal(false)}
-                className="px-4 py-2 rounded-full border border-slate-300 text-slate-600 text-[12px] font-medium"
+                className="px-4 py-2 rounded-xl border border-[var(--border)] text-[var(--text-2)] text-xs font-medium cursor-pointer"
               >
                 Cancelar
               </button>
               <button
+                type="button"
                 onClick={handleAddFaqFromJson}
-                className="px-5 py-2 rounded-full bg-blue-600 text-white text-[12px] font-semibold"
+                className="px-5 py-2 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold cursor-pointer"
               >
                 Guardar FAQs
               </button>

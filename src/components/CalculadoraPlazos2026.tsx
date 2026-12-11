@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Calendar, Clock, MessageSquare, Scale } from 'lucide-react';
 import { useParaguayClock } from './ContactRealtimeSection';
 
-// Feriados Oficiales y Asuetos de la Corte Suprema de Justicia en Paraguay (Año Judicial 2026)
 export const FERIADOS_PARAGUAY_2026 = [
   { fecha: '2026-01-01', nombre: 'Año Nuevo' },
   { fecha: '2026-03-01', nombre: 'Día de los Héroes (1 de Marzo)' },
@@ -230,58 +229,56 @@ export const CalculadoraPlazos2026: React.FC = () => {
   }, [calculo, fechaInicio, timeStr]);
 
   return (
-    <div className="bg-white dark:bg-[#181B22] text-[#111318] dark:text-white rounded-xl p-6 md:p-8 border border-[#E4E7EC] dark:border-[#292D33] transition-colors">
-      {/* Header with CPC legal reference and Official Clock */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#E4E7EC] dark:border-[#292D33] pb-5 mb-6">
+    <div className="lex-card text-[var(--text)] rounded-[28px] p-6 md:p-8 transition-colors">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[var(--border)] pb-5 mb-6">
         <div>
-          <p className="text-xs font-mono-tech uppercase tracking-widest text-[#667085] dark:text-[#949CA6]">
+          <p className="text-xs font-mono-tech uppercase tracking-widest lex-gold-text">
             Código Procesal Civil Paraguayo · Módulo 07
           </p>
-          <h3 className="font-serif-display text-2xl sm:text-3xl font-semibold text-[#111318] dark:text-white flex items-center gap-2.5 mt-1">
-            <Scale className="w-5 h-5 text-[#0A1F3D] dark:text-[#C0C5CC] shrink-0" aria-hidden="true" />
+          <h3 className="font-serif-display text-2xl sm:text-3xl font-semibold text-[var(--text)] flex items-center gap-2.5 mt-1">
+            <Scale className="w-5 h-5 text-[#2F5FFF] dark:text-[#E7C878] shrink-0" aria-hidden="true" />
             <span>Calculadora de Plazos Judiciales 2026</span>
           </h3>
-          <p className="text-xs sm:text-sm text-[#475467] dark:text-[#C0C5CC] mt-1">
+          <p className="text-xs sm:text-sm text-[var(--text-2)] mt-1">
             Cómputo según Arts. 148–150 CPC con exclusión de fines de semana y feriados judiciales CSJ 2026.
           </p>
         </div>
 
-        <div className="bg-[#0A1F3D] text-white border border-[#0A1F3D] dark:border-[#292D33] rounded-xl px-4 py-3 flex items-center gap-3.5 shrink-0">
-          <Clock className="w-4 h-4 text-[#C0C5CC] shrink-0" aria-hidden="true" />
+        <div className="bg-[#05070F] text-white border border-white/10 rounded-2xl px-4 py-3 flex items-center gap-3.5 shrink-0">
+          <Clock className="w-4 h-4 text-[#E7C878] shrink-0" aria-hidden="true" />
           <div className="leading-tight">
-            <div className="text-[10px] text-[#C0C5CC] font-mono-tech uppercase tracking-wider">
+            <div className="text-[10px] text-[#E7C878] font-mono-tech uppercase tracking-wider">
               Hora Oficial PY · America/Asuncion
             </div>
             <div className="text-lg font-mono-tech tabular-nums font-semibold text-white mt-0.5">
               {timeStr || '--:--:--'}
             </div>
-            <div className="text-[11px] text-[#C0C5CC] capitalize">{dateStr}</div>
+            <div className="text-[11px] text-[#CBD5E1] capitalize">{dateStr}</div>
           </div>
         </div>
       </div>
 
-      {/* Input controls */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <label className="block">
-          <span className="block text-[11px] font-semibold text-[#667085] dark:text-[#949CA6] uppercase tracking-wider mb-1.5">
+          <span className="block text-[11px] font-semibold text-[var(--text-3)] uppercase tracking-wider mb-1.5">
             Fecha de notificación (cédula / nota)
           </span>
           <input
             type="date"
             value={fechaInicio}
             onChange={(e) => setFechaInicio(e.target.value)}
-            className="w-full h-11 px-3.5 rounded-lg bg-[#F6F7F9] dark:bg-[#111318] text-[#111318] dark:text-white border border-[#E4E7EC] dark:border-[#292D33] focus:outline-none focus:border-[#0A1F3D] dark:focus:border-[#C0C5CC] text-sm font-medium"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] focus:outline-none focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-sm font-medium"
           />
         </label>
 
         <label className="block">
-          <span className="block text-[11px] font-semibold text-[#667085] dark:text-[#949CA6] uppercase tracking-wider mb-1.5">
+          <span className="block text-[11px] font-semibold text-[var(--text-3)] uppercase tracking-wider mb-1.5">
             Tipo de plazo procesal
           </span>
           <select
             value={tipoPlazo}
             onChange={(e) => setTipoPlazo(e.target.value as PlazoType)}
-            className="w-full h-11 px-3.5 rounded-lg bg-[#F6F7F9] dark:bg-[#111318] text-[#111318] dark:text-white border border-[#E4E7EC] dark:border-[#292D33] focus:outline-none focus:border-[#0A1F3D] dark:focus:border-[#C0C5CC] text-sm font-medium cursor-pointer"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] focus:outline-none focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-sm font-medium cursor-pointer"
           >
             {Object.entries(PLAZOS_MAP).map(([key, item]) => (
               <option key={key} value={key}>
@@ -292,22 +289,21 @@ export const CalculadoraPlazos2026: React.FC = () => {
         </label>
 
         <label className="block">
-          <span className="block text-[11px] font-semibold text-[#667085] dark:text-[#949CA6] uppercase tracking-wider mb-1.5">
+          <span className="block text-[11px] font-semibold text-[var(--text-3)] uppercase tracking-wider mb-1.5">
             Hora de notificación (plazos por horas)
           </span>
           <input
             type="time"
             value={horaNotificacion}
             onChange={(e) => setHoraNotificacion(e.target.value)}
-            className="w-full h-11 px-3.5 rounded-lg bg-[#F6F7F9] dark:bg-[#111318] text-[#111318] dark:text-white border border-[#E4E7EC] dark:border-[#292D33] focus:outline-none focus:border-[#0A1F3D] dark:focus:border-[#C0C5CC] text-sm font-medium"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] focus:outline-none focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-sm font-medium"
           />
         </label>
       </div>
 
-      {/* Main Results Board */}
       {calculo && (
         <div className="space-y-4">
-          <div className="p-6 rounded-xl bg-[#0A1F3D] text-white border border-[#0A1F3D] dark:border-[#292D33]">
+          <div className="p-6 rounded-2xl bg-[#05070F] text-white border border-[#D6B25E]/30">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
               <div>
                 <div className="flex flex-wrap items-center gap-2 text-xs font-mono-tech">
@@ -326,14 +322,14 @@ export const CalculadoraPlazos2026: React.FC = () => {
                       ? 'Estado: Plazo crítico (< 48 horas)'
                       : 'Estado: Plazo en término (> 48 horas)'}
                   </span>
-                  <span aria-hidden="true" className="text-[#C0C5CC]">·</span>
-                  <span className="text-[#C0C5CC]">{calculo.config.articuloReferencia}</span>
+                  <span aria-hidden="true" className="text-[#64748B]">·</span>
+                  <span className="text-[#E7C878]">{calculo.config.articuloReferencia}</span>
                 </div>
 
                 <div className="font-serif-display text-2xl sm:text-3xl font-semibold text-white mt-2 capitalize">
                   {calculo.deadlineFormatted}
                 </div>
-                <div className="text-xs sm:text-sm text-[#E4E7EC] mt-1">
+                <div className="text-xs sm:text-sm text-[#CBD5E1] mt-1">
                   Hora límite de cargo judicial:{' '}
                   <span className="font-mono-tech font-semibold text-white tabular-nums">
                     {calculo.deadlineTimeFormatted} hs
@@ -341,24 +337,24 @@ export const CalculadoraPlazos2026: React.FC = () => {
                 </div>
               </div>
 
-              <div className="bg-[#111318]/80 border border-white/15 rounded-xl p-4 text-center min-w-[220px]">
-                <div className="text-[10.5px] font-mono-tech uppercase text-[#C0C5CC] tracking-wider">
+              <div className="bg-[#0B1020] border border-white/15 rounded-2xl p-4 text-center min-w-[220px]">
+                <div className="text-[10.5px] font-mono-tech uppercase text-[#E7C878] tracking-wider">
                   {calculo.isVencido ? 'Expiró hace' : 'Cuenta regresiva'}
                 </div>
                 <div className="text-xl sm:text-2xl font-mono-tech tabular-nums font-semibold text-white mt-1">
                   {calculo.cdDays}d {calculo.cdHours}h {calculo.cdMinutes}m {calculo.cdSeconds}s
                 </div>
-                <div className="text-[11px] text-[#C0C5CC] mt-0.5">
+                <div className="text-[11px] text-[#94A3B8] mt-0.5">
                   Reloj procesal en tiempo real
                 </div>
               </div>
             </div>
 
             {calculo.feriadosIntermedios.length > 0 && (
-              <div className="mt-5 pt-4 border-t border-white/15 text-xs text-[#E4E7EC] flex items-center gap-2 flex-wrap">
+              <div className="mt-5 pt-4 border-t border-white/10 text-xs text-[#CBD5E1] flex items-center gap-2 flex-wrap">
                 <span className="font-semibold text-white">Feriados CSJ excluidos del cómputo:</span>
                 {calculo.feriadosIntermedios.map((f, i) => (
-                  <span key={f.fecha} className="font-mono-tech text-[#C0C5CC]">
+                  <span key={f.fecha} className="font-mono-tech text-[#E7C878]">
                     {i > 0 && '· '}
                     {f.nombre} ({f.fecha})
                   </span>
@@ -371,7 +367,7 @@ export const CalculadoraPlazos2026: React.FC = () => {
             <button
               type="button"
               onClick={handleAddToCalendar}
-              className="px-4 py-2.5 min-h-[42px] rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] font-semibold text-xs hover:opacity-90 transition inline-flex items-center gap-2 cursor-pointer"
+              className="px-4 py-2.5 min-h-[42px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] font-semibold text-xs hover:opacity-90 transition inline-flex items-center gap-2 cursor-pointer"
             >
               <Calendar className="w-4 h-4" aria-hidden="true" />
               <span>Exportar vencimiento (.ics)</span>
@@ -381,9 +377,9 @@ export const CalculadoraPlazos2026: React.FC = () => {
               href={whatsappNotifyUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-4 py-2.5 min-h-[42px] rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#111318] text-[#111318] dark:text-white font-semibold text-xs hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC] transition inline-flex items-center gap-2"
+              className="px-4 py-2.5 min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] font-semibold text-xs hover:border-[var(--border-2)] transition inline-flex items-center gap-2"
             >
-              <MessageSquare className="w-4 h-4" aria-hidden="true" />
+              <MessageSquare className="w-4 h-4 lex-gold-text" aria-hidden="true" />
               <span>Enviar alerta por WhatsApp</span>
             </a>
           </div>

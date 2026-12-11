@@ -1,5 +1,18 @@
 import type { LegalCitation } from '../../data/legalData';
 
+export interface RagTraceInfo {
+  groundingMode: 'hybrid-local-lexical' | 'pgvector+local' | 'fastapi+local';
+  retrievedCount: number;
+  retrievedRefs: Array<{
+    ley: string;
+    numero: string;
+    titulo: string;
+    url: string;
+    sourceType: string;
+  }>;
+  externalConnectorsPending: string[];
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'ai';
@@ -7,6 +20,7 @@ export interface ChatMessage {
   citation?: Partial<LegalCitation>;
   materia?: string;
   modelUsed?: string;
+  ragTrace?: RagTraceInfo;
   isError?: boolean;
 }
 
@@ -74,10 +88,20 @@ export interface PanelIntegrationEntry {
   envVars: string[];
 }
 
+export interface PanelModelProfileEntry {
+  model: string;
+  temperature: number | string;
+  thinkingLevel: string;
+}
+
 export interface PanelStatusResponse {
   platform: string;
   backendMode?: string;
+  persistenceMode?: string;
+  streamingEnabled?: boolean;
+  rateLimitActive?: boolean;
   timestamp: string;
+  modelProfiles?: Record<string, PanelModelProfileEntry>;
   integrations: Record<string, PanelIntegrationEntry>;
 }
 
@@ -166,7 +190,7 @@ export const INITIAL_AUTOMATIONS: AutomationRule[] = [
   {
     id: 'auto-2',
     nombre: 'Exclusión automática de feriados judiciales CSJ 2026',
-    descripcion: 'Aplica los días inhábiles y asuetos registrados en el calendario oficial paraguayo.',
+    descripcion: 'Aplica los días inháiles y asuetos registrados en el calendario oficial paraguayo.',
     activa: true,
     alcance: 'Local (Art. 148-150 CPC)',
   },

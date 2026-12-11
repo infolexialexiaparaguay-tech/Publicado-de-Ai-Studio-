@@ -4,6 +4,7 @@ import {
   BookOpen,
   Briefcase,
   Calculator,
+  ClipboardCheck,
   FileSearch,
   Home,
   LayoutGrid,
@@ -23,6 +24,7 @@ import {
   type AppEntryIntent,
   type WorkspaceSectionId,
 } from './config/integration';
+import { OFFICIAL_LOGOS } from './data/institutionalContent';
 import type { UserSession } from './components/AccesoUsuarioModal';
 import { PWAInstallModal } from './components/PWAInstallModal';
 import { ContactRealtimeSection } from './components/ContactRealtimeSection';
@@ -53,6 +55,7 @@ import {
   HerramientasView,
   ModulosDirectoryView,
 } from './components/workspace/GestionYConfigViews';
+import { CentroAuditoriaView } from './components/workspace/CentroAuditoriaView';
 import {
   INITIAL_AUTOMATIONS,
   INITIAL_CLIENTES,
@@ -64,6 +67,7 @@ import {
   type StoredDocumentRecord,
   type StudyTask,
 } from './components/workspace/workspaceTypes';
+import { persistenceService } from './services/persistence';
 
 interface ExistingAppWorkspaceProps {
   activeSection?: WorkspaceSectionId;
@@ -75,30 +79,61 @@ interface ExistingAppWorkspaceProps {
   onLogout?: () => void;
 }
 
-const SIDEBAR_ITEMS: Array<{
-  id: WorkspaceSectionId;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'dashboard', label: 'Inicio & Ecosistema', icon: Home },
-  { id: 'chat', label: 'LEXIA AI · Chat Jurídico', icon: Sparkles },
-  { id: 'investigacion', label: 'Jurisprudencia y Academia', icon: Scale },
-  { id: 'biblioteca', label: 'Biblioteca Normativa', icon: BookOpen },
-  { id: 'documentos', label: 'Documentos y Visor', icon: FileSearch },
-  { id: 'redactor', label: 'Redactor Forense', icon: PenTool },
-  { id: 'expedientes', label: 'Expedientes y CRM', icon: Briefcase },
-  { id: 'herramientas', label: 'Plazos 2026 y Liquidación', icon: Calculator },
-  { id: 'automatizaciones', label: 'Automatizaciones', icon: Workflow },
-  { id: 'modulos', label: 'Los 15 Módulos', icon: LayoutGrid },
-  { id: 'configuracion', label: 'Seguridad e Integraciones', icon: Settings },
+interface SidebarGroup {
+  group: string;
+  items: Array<{
+    id: WorkspaceSectionId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }>;
+}
+
+const SIDEBAR_GROUPS: SidebarGroup[] = [
+  {
+    group: 'Panorama',
+    items: [
+      { id: 'dashboard', label: 'Inicio & Ecosistema', icon: Home },
+      { id: 'modulos', label: 'Los 15 Módulos', icon: LayoutGrid },
+    ],
+  },
+  {
+    group: 'IA y Conocimiento',
+    items: [
+      { id: 'chat', label: 'LEXIA AI · Chat Jurídico', icon: Sparkles },
+      { id: 'investigacion', label: 'Jurisprudencia y Academia', icon: Scale },
+      { id: 'biblioteca', label: 'Biblioteca Normativa', icon: BookOpen },
+    ],
+  },
+  {
+    group: 'Documentos y Redacción',
+    items: [
+      { id: 'documentos', label: 'Documentos y SHA-256', icon: FileSearch },
+      { id: 'redactor', label: 'Redactor Forense', icon: PenTool },
+    ],
+  },
+  {
+    group: 'Gestión Jurídica',
+    items: [
+      { id: 'expedientes', label: 'Expedientes y CRM', icon: Briefcase },
+      { id: 'herramientas', label: 'Plazos 2026 y Liquidación', icon: Calculator },
+    ],
+  },
+  {
+    group: 'Automatización y Control',
+    items: [
+      { id: 'automatizaciones', label: 'Automatizaciones', icon: Workflow },
+      { id: 'configuracion', label: 'Seguridad e Integraciones', icon: Settings },
+      { id: 'audit', label: 'Auditoría (/audit)', icon: ClipboardCheck },
+    ],
+  },
 ];
 
 const HEADER_NAV_ITEMS: Array<{ id: WorkspaceSectionId; label: string }> = [
   { id: 'dashboard', label: 'Inicio' },
+  { id: 'modulos', label: 'Ecosistema' },
   { id: 'chat', label: 'LEXIA AI' },
   { id: 'biblioteca', label: 'Biblioteca' },
   { id: 'expedientes', label: 'Expedientes' },
-  { id: 'modulos', label: 'Los 15 Módulos' },
 ];
 
 function mapSpecialtyToMateria(specialtyName: string): string {
@@ -139,49 +174,30 @@ export default function ExistingAppWorkspace({
   };
 
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [homeToolTab, setHomeToolTab] = useState<'plazos' | 'contacto' | 'faq'>('plazos');
   const [materia, setMateria] = useState<string>('Laboral');
   const [pendingChatQuery, setPendingChatQuery] = useState<string | null>(null);
   const [activeExpedienteId, setActiveExpedienteId] = useState<string | null>(null);
 
-  const [expedientes, setExpedientes] = useState<CaseRecord[]>(() => {
-    try {
-      const raw = localStorage.getItem('lexiaparaguay_expedientes_v1');
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return INITIAL_EXPEDIENTES;
-  });
+  const [expedientes, setExpedientes] = useState<CaseRecord[]>(() =>
+    persistenceService.readSync('expedientes', INITIAL_EXPEDIENTES)
+  );
 
-  const [clientes, setClientes] = useState<ClientRecord[]>(() => {
-    try {
-      const raw = localStorage.getItem('lexiaparaguay_clientes_v1');
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return INITIAL_CLIENTES;
-  });
+  const [clientes, setClientes] = useState<ClientRecord[]>(() =>
+    persistenceService.readSync('clientes', INITIAL_CLIENTES)
+  );
 
-  const [tasks, setTasks] = useState<StudyTask[]>(() => {
-    try {
-      const raw = localStorage.getItem('lexiaparaguay_tasks_v1');
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return INITIAL_TASKS;
-  });
+  const [tasks, setTasks] = useState<StudyTask[]>(() =>
+    persistenceService.readSync('tasks', INITIAL_TASKS)
+  );
 
-  const [documents, setDocuments] = useState<StoredDocumentRecord[]>(() => {
-    try {
-      const raw = localStorage.getItem('lexiaparaguay_docs_v1');
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return [];
-  });
+  const [documents, setDocuments] = useState<StoredDocumentRecord[]>(() =>
+    persistenceService.readSync('documents', [])
+  );
 
-  const [automations, setAutomations] = useState<AutomationRule[]>(() => {
-    try {
-      const raw = localStorage.getItem('lexiaparaguay_automations_v1');
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return INITIAL_AUTOMATIONS;
-  });
+  const [automations, setAutomations] = useState<AutomationRule[]>(() =>
+    persistenceService.readSync('automations', INITIAL_AUTOMATIONS)
+  );
 
   const [redactorFields, setRedactorFields] = useState<RedactorDraftFields>(() => ({
     docType: 'Demanda Laboral por Despido',
@@ -200,33 +216,44 @@ export default function ExistingAppWorkspace({
   }));
 
   useEffect(() => {
-    try {
-      localStorage.setItem('lexiaparaguay_expedientes_v1', JSON.stringify(expedientes));
-    } catch {}
+    let active = true;
+    void Promise.all([
+      persistenceService.hydrate<CaseRecord[]>('expedientes'),
+      persistenceService.hydrate<ClientRecord[]>('clientes'),
+      persistenceService.hydrate<StudyTask[]>('tasks'),
+      persistenceService.hydrate<StoredDocumentRecord[]>('documents'),
+      persistenceService.hydrate<AutomationRule[]>('automations'),
+    ]).then(([remExp, remCli, remTsk, remDocs, remAuto]) => {
+      if (!active) return;
+      if (Array.isArray(remExp)) setExpedientes(remExp);
+      if (Array.isArray(remCli)) setClientes(remCli);
+      if (Array.isArray(remTsk)) setTasks(remTsk);
+      if (Array.isArray(remDocs)) setDocuments(remDocs);
+      if (Array.isArray(remAuto)) setAutomations(remAuto);
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentUser?.email]);
+
+  useEffect(() => {
+    persistenceService.write('expedientes', expedientes);
   }, [expedientes]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('lexiaparaguay_clientes_v1', JSON.stringify(clientes));
-    } catch {}
+    persistenceService.write('clientes', clientes);
   }, [clientes]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('lexiaparaguay_tasks_v1', JSON.stringify(tasks));
-    } catch {}
+    persistenceService.write('tasks', tasks);
   }, [tasks]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('lexiaparaguay_docs_v1', JSON.stringify(documents));
-    } catch {}
+    persistenceService.write('documents', documents);
   }, [documents]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('lexiaparaguay_automations_v1', JSON.stringify(automations));
-    } catch {}
+    persistenceService.write('automations', automations);
   }, [automations]);
 
   const openChatWithQuery = (query: string, targetMateria?: string) => {
@@ -243,21 +270,23 @@ export default function ExistingAppWorkspace({
     );
   };
 
+  const logoSrc = theme === 'dark' ? OFFICIAL_LOGOS.dark : OFFICIAL_LOGOS.light;
+
   return (
     <div
-      className="min-h-screen w-full bg-white dark:bg-[#111318] text-[#111318] dark:text-white flex flex-col overflow-x-hidden transition-colors"
+      className="min-h-screen w-full bg-[var(--bg)] text-[var(--text)] flex flex-col overflow-x-hidden transition-colors"
       style={{ paddingTop: 'var(--safe-area-inset-top)' }}
     >
-      {/* Unified Institutional & Platform Top Bar (3-zone contract) */}
-      <header className="sticky top-0 z-40 border-b border-[#E4E7EC] dark:border-[#292D33] bg-white/95 dark:bg-[#111318]/95 backdrop-blur-md transition-colors">
-        <div className="mx-auto max-w-[1440px] px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
-          {/* Zone 1: Brand Crest & Wordmark */}
+      {/* Top Navbar (3-zone enterprise contract; scrolls cleanly on mobile, sticky on desktop) */}
+      <header className="lg:sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md transition-colors">
+        <div className="mx-auto max-w-[1440px] px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          {/* Zone 1: Mobile drawer trigger + Official Dual-Theme Logo & Wordmark */}
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
-              aria-label="Abrir navegación de módulos"
-              className="lg:hidden h-9 w-9 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] flex items-center justify-center shrink-0 cursor-pointer"
+              aria-label="Abrir menú del ecosistema"
+              className="lg:hidden h-10 w-10 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-center shrink-0 cursor-pointer"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -265,23 +294,30 @@ export default function ExistingAppWorkspace({
             <button
               type="button"
               onClick={() => navigateTo('dashboard')}
-              className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A1F3D] rounded"
+              className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5FFF] rounded-xl"
             >
-              <img
-                src="/assets/aistudio/IMG_20261030_214428_63322ba5.png"
-                alt="LexIAParaguay"
-                className="h-8 w-auto object-contain rounded shrink-0"
-              />
-              <span className="font-serif-display text-xl sm:text-[22px] font-semibold tracking-tight text-[#0A1F3D] dark:text-white">
-                LEXIAPARAGUAY
-              </span>
+              <div className="h-10 w-10 rounded-xl overflow-hidden border border-[var(--border)] bg-white dark:bg-[#05070F] shrink-0 flex items-center justify-center p-0.5">
+                <img
+                  src={logoSrc}
+                  alt="LEXPY · LexIAParaguay"
+                  className="h-full w-full object-contain"
+                />
+              </div>
+              <div className="leading-none">
+                <span className="font-serif-display text-lg sm:text-xl font-semibold tracking-tight text-[var(--text)] block">
+                  LEXPY
+                </span>
+                <span className="hidden sm:block text-[10px] font-mono-tech uppercase tracking-widest text-[var(--text-3)] mt-0.5">
+                  LexIAParaguay
+                </span>
+              </div>
             </button>
           </div>
 
-          {/* Zone 2: 5 concise single-line platform links */}
+          {/* Zone 2: 5 concise single-line navigation links */}
           <nav
             aria-label="Navegación principal"
-            className="hidden xl:flex items-center gap-6 text-sm font-medium text-[#475467] dark:text-[#C0C5CC]"
+            className="hidden xl:flex items-center gap-6 text-sm font-medium text-[var(--text-2)]"
           >
             {HEADER_NAV_ITEMS.map((item) => {
               const active = activeSection === item.id;
@@ -290,28 +326,34 @@ export default function ExistingAppWorkspace({
                   key={item.id}
                   type="button"
                   onClick={() => navigateTo(item.id)}
-                  className={`whitespace-nowrap shrink-0 py-1 transition-colors cursor-pointer ${
+                  className={`whitespace-nowrap shrink-0 py-1.5 transition-colors cursor-pointer relative ${
                     active
-                      ? 'text-[#0A1F3D] dark:text-white font-semibold underline underline-offset-4 decoration-[#0A1F3D] dark:decoration-[#C0C5CC]'
-                      : 'hover:text-[#0A1F3D] dark:hover:text-white hover:underline underline-offset-4 decoration-[#C0C5CC]'
+                      ? 'text-[var(--text)] font-semibold'
+                      : 'hover:text-[var(--text)]'
                   }`}
                 >
                   {item.label}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 right-0 -bottom-0.5 h-[2px] rounded-full bg-[#2F5FFF] dark:bg-[#D6B25E]"
+                    />
+                  )}
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: Theme + Account + Primary CTA */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Zone 3: Theme Toggle + Account + Primary CTA */}
+          <div className="flex items-center gap-2 shrink-0">
             {onToggleTheme && (
               <button
                 type="button"
                 onClick={onToggleTheme}
                 aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-                className="h-9 w-9 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] flex items-center justify-center text-[#475467] dark:text-[#C0C5CC] hover:bg-[#F6F7F9] dark:hover:bg-[#181B22] cursor-pointer"
+                className="h-10 w-10 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:border-[var(--border-2)] transition cursor-pointer"
               >
-                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                {theme === 'dark' ? <Sun className="w-4 h-4 text-[#E7C878]" /> : <Moon className="w-4 h-4" />}
               </button>
             )}
 
@@ -319,9 +361,9 @@ export default function ExistingAppWorkspace({
               <button
                 type="button"
                 onClick={onOpenAuthModal}
-                className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs font-medium items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex h-10 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-medium text-[var(--text)] items-center gap-1.5 hover:border-[var(--border-2)] transition cursor-pointer whitespace-nowrap shrink-0"
               >
-                <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <UserCheck className="w-3.5 h-3.5 lex-gold-text" aria-hidden="true" />
                 <span className="max-w-[115px] truncate">
                   {currentUser ? currentUser.nombre : 'Perfil local'}
                 </span>
@@ -331,10 +373,10 @@ export default function ExistingAppWorkspace({
             <button
               type="button"
               onClick={() => navigateTo(activeSection === 'chat' ? 'dashboard' : 'chat')}
-              className="h-9 px-4 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 transition cursor-pointer whitespace-nowrap shrink-0"
+              className="h-10 px-4 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-[#F8FAFC] dark:text-[#05070F] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
             >
               <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{activeSection === 'chat' ? 'Inicio' : 'Ingresar a LEXIA AI'}</span>
+              <span>{activeSection === 'chat' ? 'Inicio' : 'Iniciar Consulta'}</span>
             </button>
           </div>
         </div>
@@ -344,45 +386,61 @@ export default function ExistingAppWorkspace({
       {mobileDrawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/65 backdrop-blur-xs"
             onClick={() => setMobileDrawerOpen(false)}
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-[#111318] border-r border-[#E4E7EC] dark:border-[#292D33] h-full p-4 flex flex-col justify-between overflow-y-auto">
+          <aside className="relative z-10 w-76 max-w-[86vw] bg-[var(--surface)] border-r border-[var(--border)] h-full p-4 flex flex-col justify-between overflow-y-auto">
             <div>
-              <div className="flex items-center justify-between border-b border-[#E4E7EC] dark:border-[#292D33] pb-3 mb-3">
-                <span className="font-serif-display text-xl font-semibold">Módulos LexIA</span>
+              <div className="flex items-center justify-between border-b border-[var(--border)] pb-3.5 mb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-9 w-9 rounded-lg overflow-hidden border border-[var(--border)] bg-white dark:bg-[#05070F] p-0.5">
+                    <img src={logoSrc} alt="LEXPY" className="h-full w-full object-contain" />
+                  </div>
+                  <span className="font-serif-display text-lg font-semibold text-[var(--text)]">
+                    LEXPY Ecosistema
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setMobileDrawerOpen(false)}
                   aria-label="Cerrar menú lateral"
-                  className="w-8 h-8 rounded-lg bg-[#F6F7F9] dark:bg-[#181B22] flex items-center justify-center cursor-pointer"
+                  className="w-10 h-10 rounded-xl bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <nav className="space-y-1">
-                {SIDEBAR_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeSection === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => navigateTo(item.id)}
-                      className={`w-full px-3 py-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 transition cursor-pointer ${
-                        active
-                          ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] font-semibold'
-                          : 'text-[#475467] dark:text-[#C0C5CC] hover:bg-[#F6F7F9] dark:hover:bg-[#181B22]'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  );
-                })}
+
+              <nav className="space-y-4">
+                {SIDEBAR_GROUPS.map((grp) => (
+                  <div key={grp.group} className="space-y-1">
+                    <div className="px-3 text-[10.5px] font-mono-tech uppercase tracking-wider text-[var(--text-3)]">
+                      {grp.group}
+                    </div>
+                    {grp.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeSection === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => navigateTo(item.id)}
+                          className={`w-full px-3 min-h-[42px] py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 transition cursor-pointer ${
+                            active
+                              ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] font-semibold'
+                              : 'text-[var(--text-2)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
               </nav>
             </div>
-            <div className="pt-4 border-t border-[#E4E7EC] dark:border-[#292D33] space-y-2.5">
+
+            <div className="pt-4 mt-4 border-t border-[var(--border)] space-y-2.5">
               {onOpenAuthModal && (
                 <button
                   type="button"
@@ -390,9 +448,9 @@ export default function ExistingAppWorkspace({
                     setMobileDrawerOpen(false);
                     onOpenAuthModal();
                   }}
-                  className="w-full px-3 py-2 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] text-xs font-medium flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full px-3 min-h-[42px] rounded-xl border border-[var(--border)] text-xs font-medium flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <UserCheck className="w-3.5 h-3.5" />
+                  <UserCheck className="w-3.5 h-3.5 lex-gold-text" />
                   <span>{currentUser ? currentUser.nombre : 'Perfil local'}</span>
                 </button>
               )}
@@ -402,67 +460,75 @@ export default function ExistingAppWorkspace({
         </div>
       )}
 
-      {/* Unified Body: Persistent Desktop Navigation Sidebar + Integrated Main Canvas */}
+      {/* Unified Body: Enterprise Grouped Sidebar + Integrated Canvas */}
       <div className="flex-1 mx-auto w-full max-w-[1440px] px-4 sm:px-6 py-5 flex gap-6 items-start">
-        <aside className="hidden lg:flex w-64 shrink-0 flex-col gap-1 sticky top-20 bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] rounded-xl p-3">
-          <div className="px-2.5 py-1.5 text-[11px] font-mono-tech uppercase tracking-wider text-[#667085] dark:text-[#949CA6]">
-            Ecosistema Jurídico
-          </div>
-          {SIDEBAR_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeSection === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => navigateTo(item.id)}
-                className={`w-full px-3 py-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 transition cursor-pointer ${
-                  active
-                    ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] font-semibold'
-                    : 'text-[#475467] dark:text-[#C0C5CC] hover:bg-white dark:hover:bg-[#111318] hover:text-[#111318] dark:hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
+        <aside className="hidden lg:flex w-64 shrink-0 flex-col gap-4 sticky top-20 lex-card rounded-[24px] p-3.5">
+          {SIDEBAR_GROUPS.map((grp) => (
+            <div key={grp.group} className="space-y-1">
+              <div className="px-2.5 py-1 text-[10.5px] font-mono-tech uppercase tracking-wider text-[var(--text-3)]">
+                {grp.group}
+              </div>
+              {grp.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    className={`w-full px-3 py-2 min-h-[38px] rounded-xl text-xs font-medium flex items-center gap-2.5 transition cursor-pointer ${
+                      active
+                        ? 'bg-[#0B1020] dark:bg-[#111827] text-white dark:text-[#E7C878] border border-transparent dark:border-[#D6B25E]/35 font-semibold shadow-sm'
+                        : 'text-[var(--text-2)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
 
-          <div className="mt-3 pt-3 border-t border-[#E4E7EC] dark:border-[#292D33] flex flex-col gap-2">
+          <div className="pt-3 border-t border-[var(--border)] flex flex-col gap-2">
             <PWAInstallModal />
           </div>
         </aside>
 
         {/* Main Content Viewport */}
-        <main className="flex-1 min-w-0 space-y-8">
+        <main className="flex-1 min-w-0 space-y-8 pb-6">
           {activeSection === 'dashboard' && (
             <div className="space-y-8">
-              {/* 1. Hero Institucional + Pilares en el mismo marco */}
-              <div className="rounded-2xl overflow-hidden border border-[#E4E7EC] dark:border-[#292D33]">
-                <HeroSection onPlatformAction={handlePlatformAction} />
+              {/* 1. Hero + Capacidades Centrales */}
+              <div className="rounded-[28px] overflow-hidden border border-[var(--border)] shadow-[var(--shadow-lg)]">
+                <HeroSection
+                  onPlatformAction={handlePlatformAction}
+                  onOpenSection={navigateTo}
+                  onOpenChatWithQuery={openChatWithQuery}
+                />
               </div>
 
-              {/* 2. Panel Operativo Inmediato del Estudio Jurídico */}
+              {/* 2. Panel Operativo Inmediato del Despacho */}
               <section
                 aria-label="Panel operativo del estudio jurídico"
-                className="bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] rounded-2xl p-6 sm:p-8 space-y-6"
+                className="lex-card rounded-[28px] p-6 sm:p-8 space-y-6"
               >
-                <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E4E7EC] dark:border-[#292D33] pb-5">
+                <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[var(--border)] pb-5">
                   <div>
-                    <p className="text-xs font-mono-tech uppercase tracking-widest text-[#667085] dark:text-[#949CA6]">
+                    <p className="text-xs font-mono-tech uppercase tracking-[0.18em] lex-gold-text">
                       Espacio Operativo Activo
                     </p>
-                    <h2 className="font-serif-display text-2xl sm:text-3xl font-semibold tracking-tight mt-1">
-                      Estimado{currentUser?.nombre ? `, ${currentUser.nombre}` : ','} · Resumen del Despacho
+                    <h2 className="font-serif-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text)] mt-1">
+                      Resumen del Despacho{currentUser?.nombre ? ` · ${currentUser.nombre}` : ''}
                     </h2>
-                    <p className="text-xs sm:text-sm text-[#475467] dark:text-[#C0C5CC] mt-1 tabular-nums">
-                      {expedientes.length} expedientes activos · {documents.length} documentos locales · acceso inmediato a herramientas jurídicas.
+                    <p className="text-xs sm:text-sm text-[var(--text-2)] mt-1 tabular-nums">
+                      {expedientes.length} expedientes activos · {documents.length} documentos locales · herramientas jurídicas listas.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => navigateTo('modulos')}
-                    className="self-start md:self-auto px-4 py-2 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-white dark:bg-[#111318] text-xs font-semibold hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC] transition cursor-pointer inline-flex items-center gap-1.5"
+                    className="self-start md:self-auto px-4 py-2.5 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-semibold text-[var(--text)] hover:border-[var(--border-2)] transition cursor-pointer inline-flex items-center gap-1.5"
                   >
                     <span>Explorar los 15 módulos</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -498,10 +564,10 @@ export default function ExistingAppWorkspace({
                       key={card.title}
                       type="button"
                       onClick={() => navigateTo(card.target)}
-                      className={`text-left p-5 rounded-xl border transition cursor-pointer flex flex-col justify-between gap-3 ${
+                      className={`text-left p-5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between gap-3 hover:-translate-y-0.5 ${
                         card.highlight
-                          ? 'bg-[#0A1F3D] text-white border-[#0A1F3D]'
-                          : 'bg-white dark:bg-[#111318] border-[#E4E7EC] dark:border-[#292D33] hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC]'
+                          ? 'bg-[#05070F] text-[#F8FAFC] border-[#D6B25E]/40 shadow-lg'
+                          : 'bg-[var(--surface-2)] border-[var(--border)] hover:border-[var(--border-2)] text-[var(--text)]'
                       }`}
                     >
                       <div>
@@ -510,33 +576,39 @@ export default function ExistingAppWorkspace({
                         </h3>
                         <p
                           className={`text-xs mt-2 leading-relaxed ${
-                            card.highlight ? 'text-[#C0C5CC]' : 'text-[#475467] dark:text-[#C0C5CC]'
+                            card.highlight ? 'text-[#CBD5E1]' : 'text-[var(--text-2)]'
                           }`}
                         >
                           {card.desc}
                         </p>
                       </div>
-                      <span className="text-xs font-semibold">Abrir herramienta →</span>
+                      <span
+                        className={`text-xs font-semibold ${
+                          card.highlight ? 'text-[#E7C878]' : 'text-[#2F5FFF] dark:text-[#E7C878]'
+                        }`}
+                      >
+                        Abrir herramienta →
+                      </span>
                     </button>
                   ))}
                 </div>
 
                 {/* Causas Registradas + Tareas del Estudio */}
                 <div className="grid lg:grid-cols-[1.3fr_0.9fr] gap-5">
-                  <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] overflow-hidden">
-                    <div className="p-4 sm:p-5 border-b border-[#E4E7EC] dark:border-[#292D33] flex items-center justify-between">
-                      <h3 className="font-serif-display text-lg font-semibold">
+                  <div className="bg-[var(--surface-2)] rounded-2xl border border-[var(--border)] overflow-hidden">
+                    <div className="p-4 sm:p-5 border-b border-[var(--border)] flex items-center justify-between">
+                      <h3 className="font-serif-display text-lg font-semibold text-[var(--text)]">
                         Causas registradas · Memoria activa del expediente
                       </h3>
                       <button
                         type="button"
                         onClick={() => navigateTo('expedientes')}
-                        className="text-xs font-semibold underline underline-offset-4 cursor-pointer"
+                        className="text-xs font-semibold text-[#2F5FFF] dark:text-[#E7C878] hover:underline underline-offset-4 cursor-pointer"
                       >
                         Administrar
                       </button>
                     </div>
-                    <div className="divide-y divide-[#E4E7EC] dark:divide-[#292D33]">
+                    <div className="divide-y divide-[var(--border)]">
                       {expedientes.slice(0, 4).map((exp) => (
                         <div
                           key={exp.id}
@@ -544,12 +616,14 @@ export default function ExistingAppWorkspace({
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-mono-tech text-xs font-semibold text-[#0A1F3D] dark:text-white">
+                              <span className="font-mono-tech text-xs font-semibold lex-gold-text">
                                 {exp.expediente}
                               </span>
-                              <span className="text-xs font-semibold truncate">{exp.caratula}</span>
+                              <span className="text-xs font-semibold text-[var(--text)] truncate">
+                                {exp.caratula}
+                              </span>
                             </div>
-                            <div className="text-xs text-[#667085] dark:text-[#949CA6] mt-0.5 truncate">
+                            <div className="text-xs text-[var(--text-3)] mt-0.5 truncate">
                               {exp.juzgado} · {exp.fuero} · {exp.estado}
                             </div>
                           </div>
@@ -560,7 +634,7 @@ export default function ExistingAppWorkspace({
                               setMateria(exp.fuero);
                               navigateTo('chat');
                             }}
-                            className="px-3 py-1.5 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] text-xs font-semibold hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC] cursor-pointer"
+                            className="px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs font-semibold text-[var(--text)] hover:border-[#2F5FFF] dark:hover:border-[#D6B25E] transition cursor-pointer"
                           >
                             Abrir en Chat →
                           </button>
@@ -569,16 +643,16 @@ export default function ExistingAppWorkspace({
                     </div>
                   </div>
 
-                  <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 flex flex-col justify-between gap-4">
+                  <div className="bg-[var(--surface-2)] rounded-2xl border border-[var(--border)] p-5 flex flex-col justify-between gap-4">
                     <div>
                       <div className="flex items-center justify-between mb-3">
-                        <h3 className="font-serif-display text-lg font-semibold">
+                        <h3 className="font-serif-display text-lg font-semibold text-[var(--text)]">
                           Tareas del Estudio
                         </h3>
                         <button
                           type="button"
                           onClick={() => navigateTo('expedientes')}
-                          className="text-xs font-semibold underline underline-offset-4 cursor-pointer"
+                          className="text-xs font-semibold text-[#2F5FFF] dark:text-[#E7C878] hover:underline underline-offset-4 cursor-pointer"
                         >
                           Ver todas
                         </button>
@@ -587,18 +661,18 @@ export default function ExistingAppWorkspace({
                         {tasks.slice(0, 4).map((t) => (
                           <div
                             key={t.id}
-                            className="p-3 rounded-lg bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] text-xs"
+                            className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs"
                           >
                             <div
                               className={
                                 t.completada
-                                  ? 'line-through text-[#667085] dark:text-[#949CA6]'
-                                  : 'font-medium'
+                                  ? 'line-through text-[var(--text-3)]'
+                                  : 'font-medium text-[var(--text)]'
                               }
                             >
                               {t.titulo}
                             </div>
-                            <div className="text-[11px] text-[#667085] dark:text-[#949CA6] mt-0.5">
+                            <div className="text-[11px] text-[var(--text-3)] mt-0.5">
                               {t.expedienteRef} · Vence: {t.vencimiento}
                             </div>
                           </div>
@@ -609,10 +683,10 @@ export default function ExistingAppWorkspace({
                 </div>
               </section>
 
-              {/* 3. Secciones Institucionales Integradas y Accionables */}
-              <div className="rounded-2xl overflow-hidden border border-[#E4E7EC] dark:border-[#292D33]">
-                <ArchitectureSection onOpenSection={navigateTo} />
+              {/* 3. Módulos Destacados, Ecosistema Completo (15 módulos) & Arquitectura */}
+              <div className="rounded-[28px] overflow-hidden border border-[var(--border)] shadow-[var(--shadow)]">
                 <ModulesSection onOpenSection={navigateTo} />
+                <ArchitectureSection onOpenSection={navigateTo} />
                 <LexiaAISection onPlatformAction={handlePlatformAction} />
                 <SpecialtiesAndLibrarySection
                   onOpenLibrary={() => navigateTo('biblioteca')}
@@ -620,15 +694,66 @@ export default function ExistingAppWorkspace({
                 />
               </div>
 
-              {/* 4. Herramientas Interactivas Directas en el Portal */}
-              <CalculadoraPlazos2026 />
-              <ContactRealtimeSection />
-              <FAQFuncional onOpenChatWithQuery={(q) => openChatWithQuery(q)} />
+              {/* 4. Centro Interactivo Compacto por Pestañas (Plazos 2026 / Contacto Tiempo Real / FAQ) */}
+              <section
+                aria-label="Herramientas interactivas del despacho"
+                className="space-y-4"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-mono-tech uppercase tracking-[0.18em] lex-gold-text">
+                      Utilidades Inmediatas
+                    </p>
+                    <h2 className="font-serif-display text-2xl sm:text-3xl font-semibold text-[var(--text)]">
+                      Herramientas Procesales y Atención Directa
+                    </h2>
+                  </div>
 
-              {/* 5. Seguridad, Stack y Planes Unificados */}
-              <div className="rounded-2xl overflow-hidden border border-[#E4E7EC] dark:border-[#292D33]">
+                  <div
+                    role="tablist"
+                    aria-label="Herramientas del despacho"
+                    className="inline-flex flex-wrap gap-1 p-1.5 rounded-2xl bg-[var(--surface)] border border-[var(--border)]"
+                  >
+                    {[
+                      { id: 'plazos', label: 'Plazos 2026' },
+                      { id: 'contacto', label: 'Contacto Tiempo Real' },
+                      { id: 'faq', label: 'Preguntas Frecuentes' },
+                    ].map((tab) => {
+                      const active = homeToolTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          role="tab"
+                          aria-selected={active}
+                          type="button"
+                          onClick={() => setHomeToolTab(tab.id as typeof homeToolTab)}
+                          className={`px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F]'
+                              : 'text-[var(--text-2)] hover:text-[var(--text)]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {homeToolTab === 'plazos' && <CalculadoraPlazos2026 />}
+                {homeToolTab === 'contacto' && <ContactRealtimeSection />}
+                {homeToolTab === 'faq' && (
+                  <FAQFuncional onOpenChatWithQuery={(q) => openChatWithQuery(q)} />
+                )}
+              </section>
+
+              {/* 5. Casos de Uso, Seguridad, Stack y Planes */}
+              <div className="rounded-[28px] overflow-hidden border border-[var(--border)] shadow-[var(--shadow)]">
+                <PlansAndAccessSection
+                  onPlatformAction={handlePlatformAction}
+                  onOpenSection={navigateTo}
+                />
                 <SecurityAndTechSection />
-                <PlansAndAccessSection onPlatformAction={handlePlatformAction} />
               </div>
             </div>
           )}
@@ -752,11 +877,58 @@ export default function ExistingAppWorkspace({
               onBackToHome={() => navigateTo('dashboard')}
             />
           )}
+
+          {activeSection === 'audit' && (
+            <CentroAuditoriaView
+              onNavigateSection={navigateTo}
+              onRunInChat={(q, m) => openChatWithQuery(q, m)}
+              onBackToHome={() => navigateTo('dashboard')}
+            />
+          )}
         </main>
       </div>
 
+      {/* Android-first Mobile Bottom Navigation Bar (56px height <= 8.5% viewport, >=44px targets) */}
+      <nav
+        aria-label="Navegación móvil rápida"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md grid grid-cols-5 px-1"
+        style={{ paddingBottom: 'var(--safe-area-inset-bottom)' }}
+      >
+        {[
+          { id: 'dashboard' as WorkspaceSectionId, label: 'Inicio', icon: Home },
+          { id: 'chat' as WorkspaceSectionId, label: 'LEXIA AI', icon: Sparkles },
+          { id: 'modulos' as WorkspaceSectionId, label: 'Módulos', icon: LayoutGrid },
+          { id: 'expedientes' as WorkspaceSectionId, label: 'Causas', icon: Briefcase },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = activeSection === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => navigateTo(item.id)}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                active ? 'text-[#2F5FFF] dark:text-[#E7C878] font-semibold' : 'text-[var(--text-3)]'
+              }`}
+            >
+              <Icon className="w-4 h-4" aria-hidden="true" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => setMobileDrawerOpen(true)}
+          className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[var(--text-3)] cursor-pointer"
+        >
+          <Menu className="w-4 h-4" aria-hidden="true" />
+          <span>Más</span>
+        </button>
+      </nav>
+
       {/* Footer Único Institucional + Sede Asunción + Reloj Oficial Paraguay */}
-      <InstitutionalFooter onOpenWorkspace={navigateTo} />
+      <InstitutionalFooter theme={theme} onOpenWorkspace={navigateTo} />
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { AccesoUsuarioModal, type UserSession } from './components/AccesoUsuario
 import {
   type WorkspaceSectionId,
 } from './config/integration';
+import { persistenceService, setWorkspaceScope } from './services/persistence';
 import ExistingAppWorkspace from './ExistingAppWorkspace';
 
 const VALID_WORKSPACE_SECTIONS: WorkspaceSectionId[] = [
@@ -17,11 +18,16 @@ const VALID_WORKSPACE_SECTIONS: WorkspaceSectionId[] = [
   'automatizaciones',
   'modulos',
   'configuracion',
+  'audit',
 ];
 
-function parseSectionFromHash(): WorkspaceSectionId {
+function parseSectionFromLocation(): WorkspaceSectionId {
   if (typeof window === 'undefined') {
     return 'dashboard';
+  }
+  const pathname = window.location.pathname.replace(/\/+$/, '');
+  if (pathname === '/audit' || pathname === '/docs' || pathname === '/auditoria') {
+    return 'audit';
   }
   const hash = window.location.hash;
   if (!hash || hash === '#/' || hash === '#/inicio' || hash === '#/app-existente') {
@@ -46,26 +52,38 @@ function parseSectionFromHash(): WorkspaceSectionId {
 
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    try {
-      const saved = localStorage.getItem('lexiaparaguay_theme');
-      if (saved === 'dark' || saved === 'light') return saved;
-    } catch {}
-    return 'light';
+    const saved = persistenceService.readSync<'light' | 'dark'>('theme', 'light');
+    return saved === 'dark' ? 'dark' : 'light';
   });
 
   const [currentUser, setCurrentUser] = useState<UserSession | null>(() => {
-    try {
-      const stored = localStorage.getItem('lexia_user_session');
-      return stored ? (JSON.parse(stored) as UserSession) : null;
-    } catch {
-      return null;
-    }
+    const stored = persistenceService.readSync<UserSession | null>('session', null);
+    if (stored?.email) setWorkspaceScope(stored.email);
+    return stored;
   });
 
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSectionId>(() =>
-    parseSectionFromHash()
+    parseSectionFromLocation()
   );
+
+  useEffect(() => {
+    let active = true;
+    void persistenceService.hydrate<UserSession>('session').then((remoteUser) => {
+      if (active && remoteUser && remoteUser.email) {
+        setWorkspaceScope(remoteUser.email);
+        setCurrentUser(remoteUser);
+      }
+    });
+    void persistenceService.hydrate<'light' | 'dark'>('theme').then((remoteTheme) => {
+      if (active && (remoteTheme === 'dark' || remoteTheme === 'light')) {
+        setTheme(remoteTheme);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -74,15 +92,13 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
-    try {
-      localStorage.setItem('lexiaparaguay_theme', theme);
-    } catch {}
+    persistenceService.write('theme', theme);
   }, [theme]);
 
   useEffect(() => {
-    const onHashChange = () => {
+    const onRouteChange = () => {
       const hash = window.location.hash;
-      const next = parseSectionFromHash();
+      const next = parseSectionFromLocation();
       setWorkspaceSection(next);
       if (hash && !hash.startsWith('#/')) {
         const targetId = hash.replace('#', '');
@@ -91,8 +107,12 @@ export default function App() {
         }, 50);
       }
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('hashchange', onRouteChange);
+    window.addEventListener('popstate', onRouteChange);
+    return () => {
+      window.removeEventListener('hashchange', onRouteChange);
+      window.removeEventListener('popstate', onRouteChange);
+    };
   }, []);
 
   const handleToggleTheme = () => {
@@ -101,14 +121,22 @@ export default function App() {
 
   const handleSelectSection = (section: WorkspaceSectionId) => {
     setWorkspaceSection(section);
-    window.location.hash = section === 'dashboard' ? '#/inicio' : `#/${section}`;
+    if (section === 'audit') {
+      window.history.pushState(null, '', '/audit');
+    } else {
+      const targetHash = section === 'dashboard' ? '#/inicio' : `#/${section}`;
+      if (window.location.pathname !== '/') {
+        window.history.pushState(null, '', `/${targetHash}`);
+      } else {
+        window.location.hash = targetHash;
+      }
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleLogout = () => {
-    try {
-      localStorage.removeItem('lexia_user_session');
-    } catch {}
+    persistenceService.remove('session');
+    setWorkspaceScope('default');
     setCurrentUser(null);
   };
 
@@ -126,6 +154,7 @@ export default function App() {
 
       {showAuthModal && (
         <AccesoUsuarioModal
+          theme={theme}
           onLoginSuccess={(user) => {
             setCurrentUser(user);
             setShowAuthModal(false);

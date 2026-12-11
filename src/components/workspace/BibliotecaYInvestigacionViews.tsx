@@ -64,7 +64,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               href="https://www.bacn.gov.py/leyes-paraguayas"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg bg-white text-[#0A1F3D] text-xs font-semibold hover:bg-[#E4E7EC] transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-[#D6B25E] text-[#05070F] text-xs font-semibold hover:bg-[#E7C878] transition"
             >
               <span>BACN Oficial</span>
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -73,7 +73,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               href="https://www.csj.gov.py/legislacion"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg border border-[#C0C5CC]/60 bg-[#0A1F3D]/80 text-white text-xs font-semibold hover:bg-[#0A1F3D] transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl border border-white/20 bg-white/[0.06] text-white text-xs font-semibold hover:bg-white/[0.12] transition"
             >
               <span>CSJ Legislación</span>
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -82,23 +82,22 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         }
       />
 
-      {/* Search & Materia Filter Bar */}
-      <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 transition-colors">
+      <div className="lex-card rounded-[24px] p-5 transition-colors">
         <div className="grid md:grid-cols-[1fr_240px] gap-3">
           <div className="relative">
-            <Search className="w-4 h-4 text-[#667085] dark:text-[#949CA6] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[var(--text-3)] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               value={globalQuery}
               onChange={(e) => setGlobalQuery(e.target.value)}
               placeholder="Buscar por ley (ej: 213/93), año (1992), artículo (Art. 148) o tema..."
-              className="w-full h-11 pl-10 pr-4 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] focus:bg-white dark:focus:bg-[#111318] focus:border-[#0A1F3D] dark:focus:border-[#C0C5CC] outline-none text-sm text-[#111318] dark:text-white"
+              className="w-full h-11 pl-10 pr-4 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] outline-none text-sm text-[var(--text)]"
             />
           </div>
 
           <select
             value={selectedMateria}
             onChange={(e) => setSelectedMateria(e.target.value)}
-            className="h-11 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-sm text-[#111318] dark:text-white outline-none cursor-pointer"
+            className="h-11 px-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-sm text-[var(--text)] outline-none cursor-pointer"
           >
             <option value="Todas">Todas las materias</option>
             {MATERIAS.map((m) => (
@@ -110,15 +109,14 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         </div>
       </div>
 
-      {/* Results Grid */}
       {filteredCodes.length === 0 ? (
-        <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-10 text-center text-sm text-[#475467] dark:text-[#C0C5CC]">
+        <div className="lex-card rounded-[24px] p-10 text-center text-sm text-[var(--text-2)]">
           No se encontraron normas en la biblioteca local para &ldquo;{globalQuery}&rdquo;. Puedes verificar el texto completo directamente en{' '}
           <a
             href="https://www.bacn.gov.py/leyes-paraguayas"
             target="_blank"
             rel="noopener noreferrer"
-            className="underline font-semibold text-[#111318] dark:text-white"
+            className="underline font-semibold text-[var(--text)]"
           >
             bacn.gov.py/leyes-paraguayas
           </a>
@@ -129,26 +127,24 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           {filteredCodes.map((code) => (
             <article
               key={code.id}
-              className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-6 hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC] transition flex flex-col justify-between gap-4"
+              className="lex-card lex-card-hover rounded-[24px] p-6 flex flex-col justify-between gap-4"
             >
               <div>
-                <div className="flex items-center justify-between gap-2 text-xs text-[#667085] dark:text-[#949CA6] mb-3">
-                  <span className="font-mono-tech font-medium text-[#0A1F3D] dark:text-white">
-                    {code.ley}
-                  </span>
+                <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-3)] mb-3">
+                  <span className="font-mono-tech font-semibold lex-gold-text">{code.ley}</span>
                   <span className="text-emerald-700 dark:text-emerald-400 font-medium">
                     {code.estadoNorma}
                   </span>
                 </div>
 
-                <h3 className="font-serif-display text-xl font-semibold text-[#111318] dark:text-white leading-snug">
+                <h3 className="font-serif-display text-xl font-semibold text-[var(--text)] leading-snug">
                   {code.nombre}
                 </h3>
-                <p className="text-sm text-[#475467] dark:text-[#C0C5CC] mt-2 leading-relaxed">
+                <p className="text-sm text-[var(--text-2)] mt-2 leading-relaxed">
                   {code.descripcion}
                 </p>
 
-                <div className="mt-3 flex flex-wrap gap-2 text-xs text-[#667085] dark:text-[#949CA6] font-mono-tech tabular-nums">
+                <div className="mt-3 flex flex-wrap gap-2 text-xs text-[var(--text-3)] font-mono-tech tabular-nums">
                   <span>Año {code.anio}</span>
                   <span aria-hidden="true">·</span>
                   <span>{code.categoria}</span>
@@ -157,12 +153,12 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-[#E4E7EC] dark:border-[#292D33] flex items-center justify-between gap-2">
+              <div className="pt-4 border-t border-[var(--border)] flex items-center justify-between gap-2">
                 <a
                   href={code.fuenteOficialUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-xs text-[#475467] dark:text-[#C0C5CC] hover:text-[#111318] dark:hover:text-white inline-flex items-center gap-1"
+                  className="text-xs text-[var(--text-2)] hover:text-[var(--text)] inline-flex items-center gap-1"
                 >
                   <span>Fuente oficial</span>
                   <ExternalLink className="w-3 h-3" />
@@ -171,7 +167,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedLawModal(code)}
-                  className="px-3.5 py-2 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold hover:opacity-90 transition cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold hover:opacity-90 transition cursor-pointer"
                 >
                   Consultar artículos →
                 </button>
@@ -181,27 +177,24 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         </div>
       )}
 
-      {/* Article Inspection Modal */}
       {selectedLawModal && (
         <div
           role="dialog"
           aria-modal="true"
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white dark:bg-[#111318] text-[#111318] dark:text-white rounded-xl max-w-2xl w-full p-6 shadow-2xl border border-[#E4E7EC] dark:border-[#292D33] max-h-[85vh] flex flex-col">
-            <div className="flex justify-between items-start gap-4 border-b border-[#E4E7EC] dark:border-[#292D33] pb-4">
+          <div className="lex-card text-[var(--text)] rounded-[24px] max-w-2xl w-full p-6 max-h-[85vh] flex flex-col">
+            <div className="flex justify-between items-start gap-4 border-b border-[var(--border)] pb-4">
               <div>
-                <div className="flex items-center gap-2 text-xs text-[#667085] dark:text-[#949CA6] font-mono-tech">
-                  <span className="font-semibold text-[#0A1F3D] dark:text-white">
-                    {selectedLawModal.ley}
-                  </span>
+                <div className="flex items-center gap-2 text-xs text-[var(--text-3)] font-mono-tech">
+                  <span className="font-semibold lex-gold-text">{selectedLawModal.ley}</span>
                   <span aria-hidden="true">·</span>
                   <span>{selectedLawModal.actualizado}</span>
                 </div>
                 <h3 className="font-serif-display text-2xl font-semibold mt-1.5">
                   {selectedLawModal.nombre}
                 </h3>
-                <p className="text-xs text-[#475467] dark:text-[#C0C5CC] mt-1">
+                <p className="text-xs text-[var(--text-2)] mt-1">
                   {selectedLawModal.descripcion}
                 </p>
               </div>
@@ -209,7 +202,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                 type="button"
                 onClick={() => setSelectedLawModal(null)}
                 aria-label="Cerrar detalle normativo"
-                className="w-8 h-8 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -219,10 +212,10 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               {selectedLawModal.articulosClave.map((art) => (
                 <div
                   key={art.numero}
-                  className="p-4 rounded-xl border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22]"
+                  className="p-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                    <span className="font-semibold text-sm">
+                    <span className="font-semibold text-sm text-[var(--text)]">
                       {art.numero} — {art.titulo}
                     </span>
                     {art.estado && (
@@ -237,7 +230,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs sm:text-sm leading-relaxed text-[#475467] dark:text-[#C0C5CC]">
+                  <p className="text-xs sm:text-sm leading-relaxed text-[var(--text-2)]">
                     {art.contenido}
                   </p>
                   <div className="mt-3 flex justify-end">
@@ -249,7 +242,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                         setSelectedLawModal(null);
                         onOpenChatQuery(q, cat);
                       }}
-                      className="text-xs px-3 py-1.5 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                      className="text-xs px-3.5 py-2 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] font-semibold cursor-pointer inline-flex items-center gap-1.5"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Analizar en LEXIA AI</span>
@@ -259,12 +252,12 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               ))}
             </div>
 
-            <div className="border-t border-[#E4E7EC] dark:border-[#292D33] pt-3 flex flex-wrap justify-between items-center gap-3 text-xs text-[#667085] dark:text-[#949CA6]">
+            <div className="border-t border-[var(--border)] pt-3 flex flex-wrap justify-between items-center gap-3 text-xs text-[var(--text-3)]">
               <a
                 href={selectedLawModal.fuenteOficialUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="underline hover:text-[#111318] dark:hover:text-white inline-flex items-center gap-1"
+                className="underline hover:text-[var(--text)] inline-flex items-center gap-1"
               >
                 <span>Verificar texto oficial completo</span>
                 <ExternalLink className="w-3 h-3" />
@@ -272,7 +265,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedLawModal(null)}
-                className="px-4 py-2 rounded-lg bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] text-[#111318] dark:text-white font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] font-semibold cursor-pointer"
               >
                 Cerrar
               </button>
@@ -380,7 +373,7 @@ export const InvestigacionView: React.FC<InvestigacionViewProps> = ({
             href="https://www.csj.gov.py/jurisprudencia/"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[40px] rounded-lg bg-white text-[#0A1F3D] text-xs font-semibold hover:bg-[#E4E7EC] transition"
+            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[40px] rounded-xl bg-[#D6B25E] text-[#05070F] text-xs font-semibold hover:bg-[#E7C878] transition"
           >
             <Scale className="w-4 h-4" />
             <span>Buscador Oficial CSJ</span>
@@ -389,14 +382,13 @@ export const InvestigacionView: React.FC<InvestigacionViewProps> = ({
         }
       />
 
-      {/* Transparencia & Filtros por Sala */}
-      <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 space-y-4">
-        <div className="p-4 rounded-xl bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] text-xs text-[#475467] dark:text-[#C0C5CC] leading-relaxed">
-          <strong className="text-[#111318] dark:text-white">Transparencia de fuentes:</strong>{' '}
-          La extracción automatizada en tiempo real del portal externo de la CSJ requiere conector configurado en servidor (
-          <span className="font-mono-tech">FIRECRAWL_API_KEY</span> /{' '}
-          <span className="font-mono-tech">MCP_SERVER_URL</span>). Puedes acceder directamente al buscador oficial o utilizar el modo{' '}
-          <strong>Research</strong> de LEXIA AI.
+      <div className="lex-card rounded-[24px] p-5 space-y-4">
+        <div className="p-4 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] text-xs text-[var(--text-2)] leading-relaxed">
+          <strong className="text-[var(--text)]">Transparencia de fuentes:</strong> La extracción
+          automatizada en tiempo real del portal externo de la CSJ requiere conector configurado en
+          servidor (<span className="font-mono-tech">FIRECRAWL_API_KEY</span> /{' '}
+          <span className="font-mono-tech">MCP_SERVER_URL</span>). Puedes acceder directamente al
+          buscador oficial o utilizar el modo <strong>Research</strong> de LEXIA AI.
         </div>
 
         <div className="flex flex-wrap gap-1.5">
@@ -405,10 +397,10 @@ export const InvestigacionView: React.FC<InvestigacionViewProps> = ({
               key={sala}
               type="button"
               onClick={() => setSelectedSala(sala)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition cursor-pointer ${
                 selectedSala === sala
-                  ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] border-[#0A1F3D] dark:border-white'
-                  : 'bg-[#F6F7F9] dark:bg-[#181B22] border-[#E4E7EC] dark:border-[#292D33] text-[#475467] dark:text-[#C0C5CC]'
+                  ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] border-transparent font-semibold'
+                  : 'bg-[var(--surface-2)] border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)]'
               }`}
             >
               {sala}
@@ -417,46 +409,43 @@ export const InvestigacionView: React.FC<InvestigacionViewProps> = ({
         </div>
       </div>
 
-      {/* Salas CSJ Cards con Fotografía Institucional */}
       <div className="grid md:grid-cols-2 gap-5">
         {visibleSalas.map((sala) => (
           <article
             key={sala.id}
-            className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] overflow-hidden flex flex-col justify-between transition hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC]"
+            className="lex-card lex-card-hover rounded-[28px] overflow-hidden flex flex-col justify-between group"
           >
-            <div className="relative h-36 bg-[#0A1F3D] overflow-hidden">
+            <div className="relative h-40 bg-[#0B1020] overflow-hidden">
               <img
                 src={sala.image}
                 alt={sala.id}
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
               />
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-[#0A1F3D]/85 via-[#0A1F3D]/30 to-transparent"
+                className="absolute inset-0 bg-gradient-to-t from-[#05070F]/90 via-[#05070F]/35 to-transparent"
               />
-              <div className="absolute bottom-3 left-5 right-5 text-white flex items-center justify-between">
-                <span className="font-mono-tech text-xs text-[#C0C5CC]">{sala.materia}</span>
-                <BookOpen className="w-4 h-4 text-[#C0C5CC]" aria-hidden="true" />
+              <div className="absolute bottom-3.5 left-5 right-5 text-white flex items-center justify-between">
+                <span className="font-mono-tech text-xs text-[#E7C878]">{sala.materia}</span>
+                <BookOpen className="w-4 h-4 text-[#CBD5E1]" aria-hidden="true" />
               </div>
             </div>
 
-            <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-4">
+            <div className="p-6 flex-1 flex flex-col justify-between gap-4">
               <div>
-                <h3 className="font-serif-display text-2xl font-semibold text-[#111318] dark:text-white">
+                <h3 className="font-serif-display text-2xl font-semibold text-[var(--text)]">
                   {sala.id}
                 </h3>
-                <p className="text-sm text-[#475467] dark:text-[#C0C5CC] mt-2 leading-relaxed">
-                  {sala.enfoque}
-                </p>
+                <p className="text-sm text-[var(--text-2)] mt-2 leading-relaxed">{sala.enfoque}</p>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E4E7EC] dark:border-[#292D33]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border)]">
                 <a
                   href="https://www.csj.gov.py/jurisprudencia/"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-xs text-[#475467] dark:text-[#C0C5CC] hover:text-[#111318] dark:hover:text-white inline-flex items-center gap-1"
+                  className="text-xs text-[var(--text-2)] hover:text-[var(--text)] inline-flex items-center gap-1"
                 >
                   <span>Ver fallos en csj.gov.py</span>
                   <ExternalLink className="w-3 h-3" />
@@ -465,7 +454,7 @@ export const InvestigacionView: React.FC<InvestigacionViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenChatQuery(sala.promptSugerido, sala.materia)}
-                  className="px-3.5 py-2 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Investigar en Modo Research</span>
@@ -477,15 +466,15 @@ export const InvestigacionView: React.FC<InvestigacionViewProps> = ({
       </div>
 
       {/* Academia Jurídica */}
-      <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E7EC] dark:border-[#292D33] pb-4">
+      <div className="lex-card rounded-[28px] p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
           <div className="flex items-center gap-3">
-            <GraduationCap className="w-5 h-5 text-[#0A1F3D] dark:text-[#C0C5CC]" />
+            <GraduationCap className="w-5 h-5 lex-gold-text" />
             <div>
-              <h3 className="font-serif-display text-2xl font-semibold">
+              <h3 className="font-serif-display text-2xl font-semibold text-[var(--text)]">
                 Academia Jurídica · Casos Prácticos de Estudio
               </h3>
-              <p className="text-xs text-[#475467] dark:text-[#C0C5CC]">
+              <p className="text-xs text-[var(--text-2)]">
                 Ejercicios guiados para estudio doctrinal, práctica procesal y análisis normativo paraguayo.
               </p>
             </div>
@@ -493,7 +482,7 @@ export const InvestigacionView: React.FC<InvestigacionViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigateSection('biblioteca')}
-            className="text-xs font-semibold underline underline-offset-4 cursor-pointer"
+            className="text-xs font-semibold text-[#2F5FFF] dark:text-[#E7C878] hover:underline underline-offset-4 cursor-pointer"
           >
             Ir a Biblioteca Normativa →
           </button>
@@ -503,23 +492,21 @@ export const InvestigacionView: React.FC<InvestigacionViewProps> = ({
           {ACADEMIA_DRILLS.map((drill) => (
             <div
               key={drill.titulo}
-              className="p-5 rounded-xl bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] flex flex-col justify-between gap-4"
+              className="p-5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] flex flex-col justify-between gap-4"
             >
               <div>
-                <div className="font-mono-tech text-xs text-[#667085] dark:text-[#949CA6] mb-2">
-                  {drill.materia}
-                </div>
-                <h4 className="font-serif-display text-lg font-semibold text-[#111318] dark:text-white leading-snug">
+                <div className="font-mono-tech text-xs lex-gold-text mb-2">{drill.materia}</div>
+                <h4 className="font-serif-display text-lg font-semibold text-[var(--text)] leading-snug">
                   {drill.titulo}
                 </h4>
-                <p className="text-xs text-[#475467] dark:text-[#C0C5CC] mt-2 leading-relaxed">
+                <p className="text-xs text-[var(--text-2)] mt-2 leading-relaxed">
                   {drill.resumen}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => onOpenChatQuery(drill.prompt, drill.materia)}
-                className="w-full py-2.5 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold cursor-pointer hover:opacity-90 transition"
+                className="w-full py-2.5 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold cursor-pointer hover:opacity-90 transition"
               >
                 Resolver con LEXIA AI →
               </button>

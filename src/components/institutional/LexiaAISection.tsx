@@ -21,32 +21,32 @@ export const LexiaAISection: React.FC<LexiaAISectionProps> = ({ onPlatformAction
   return (
     <section
       id="lexia-ai"
-      className="py-20 lg:py-24 bg-[#0A1F3D] text-white border-b border-[#292D33]"
+      className="py-16 lg:py-20 bg-[#05070F] text-[#F8FAFC] border-b border-white/10"
     >
-      <div className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-[1280px] px-5 sm:px-8 space-y-14">
         {/* Top split: Overview + Architectural Visual */}
-        <div className="grid lg:grid-cols-12 gap-10 items-stretch mb-16">
+        <div className="grid lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-7 flex flex-col justify-between">
             <div>
-              <p className="text-xs font-medium uppercase tracking-widest text-[#C0C5CC]">
+              <p className="text-xs font-mono-tech uppercase tracking-[0.18em] text-[#E7C878]">
                 LEXIA AI · El Núcleo Inteligente
               </p>
-              <h2 className="font-serif-display text-3xl sm:text-4xl lg:text-[42px] font-semibold text-white mt-2 leading-tight">
+              <h2 className="font-serif-display text-3xl sm:text-4xl font-semibold text-white mt-2 leading-tight">
                 Inteligencia artificial diseñada para la responsabilidad forense
               </h2>
-              <p className="mt-4 text-base text-[#E4E7EC] leading-relaxed max-w-2xl">
+              <p className="mt-4 text-sm sm:text-base text-[#CBD5E1] leading-relaxed max-w-2xl">
                 LEXIA AI combina modelos lingüísticos avanzados con recuperación normativa y
                 documental acotada al ordenamiento jurídico paraguayo. Su diseño prioriza el rigor
                 técnico y la verificabilidad por encima de respuestas genéricas.
               </p>
 
               {/* Epistemic Honesty Notice */}
-              <div className="mt-6 p-5 rounded-xl bg-[#111318]/80 border border-[#C0C5CC]/25 flex items-start gap-3.5">
+              <div className="mt-6 p-5 rounded-2xl bg-[#0B1020] border border-[#D6B25E]/30 flex items-start gap-3.5">
                 <AlertCircle
-                  className="w-5 h-5 text-[#C0C5CC] shrink-0 mt-0.5"
+                  className="w-5 h-5 text-[#E7C878] shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
-                <div className="text-sm text-[#E4E7EC] leading-relaxed">
+                <div className="text-sm text-[#CBD5E1] leading-relaxed">
                   <span className="font-semibold text-white block mb-1">
                     Compromiso contra la alucinación normativa
                   </span>
@@ -61,7 +61,7 @@ export const LexiaAISection: React.FC<LexiaAISectionProps> = ({ onPlatformAction
               <PlatformAction
                 intent="lexia_ai"
                 onFallbackAction={onPlatformAction}
-                className="inline-flex items-center gap-2 px-5 py-3 min-h-[44px] rounded-lg bg-white text-[#0A1F3D] text-sm font-semibold hover:bg-[#E4E7EC] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-3 min-h-[44px] rounded-xl bg-[#D6B25E] hover:bg-[#E7C878] text-[#05070F] text-sm font-semibold transition-colors cursor-pointer"
               >
                 <Sparkles className="w-4 h-4" aria-hidden="true" />
                 <span>Ingresar a LEXIA AI</span>
@@ -69,14 +69,14 @@ export const LexiaAISection: React.FC<LexiaAISectionProps> = ({ onPlatformAction
               <PlatformAction
                 intent="trial"
                 onFallbackAction={onPlatformAction}
-                className="inline-flex items-center gap-2 px-5 py-3 min-h-[44px] rounded-lg border border-[#C0C5CC]/50 text-white text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-3 min-h-[44px] rounded-xl border border-white/20 bg-white/[0.05] text-white text-sm font-medium hover:bg-white/[0.1] transition-colors cursor-pointer"
               >
                 <span>Probar la plataforma</span>
               </PlatformAction>
             </div>
           </div>
 
-          <div className="lg:col-span-5 relative rounded-xl overflow-hidden border border-white/15 min-h-[280px] bg-[#111318]">
+          <div className="lg:col-span-5 relative rounded-[24px] overflow-hidden border border-white/15 min-h-[280px] bg-[#0B1020]">
             {!imgFailed && (
               <img
                 src={ARCHITECTURAL_MEDIA.despachoTecnologia}
@@ -88,10 +88,10 @@ export const LexiaAISection: React.FC<LexiaAISectionProps> = ({ onPlatformAction
             )}
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-t from-[#0A1F3D]/90 via-[#0A1F3D]/25 to-transparent"
+              className="absolute inset-0 bg-gradient-to-t from-[#05070F] via-[#05070F]/45 to-transparent"
             />
             <div className="absolute bottom-0 left-0 right-0 p-6">
-              <p className="text-xs font-mono-tech uppercase tracking-wider text-[#C0C5CC]">
+              <p className="text-xs font-mono-tech uppercase tracking-wider text-[#E7C878]">
                 Asistencia profesional · Trazabilidad documental
               </p>
               <p className="font-serif-display text-xl text-white mt-1">
@@ -102,25 +102,25 @@ export const LexiaAISection: React.FC<LexiaAISectionProps> = ({ onPlatformAction
         </div>
 
         {/* 10 Core Capabilities Grid */}
-        <div className="mb-16">
-          <h3 className="font-serif-display text-2xl font-semibold text-white mb-6">
+        <div>
+          <h3 className="font-serif-display text-2xl font-semibold text-white mb-5">
             Capacidades de asistencia de LEXIA AI
           </h3>
           <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
             {LEXIA_AI_CAPABILITIES.map((cap) => (
               <div
                 key={cap.title}
-                className="p-4 rounded-xl bg-[#111318]/75 border border-white/15 flex flex-col justify-between"
+                className="p-4 rounded-2xl bg-[#0B1020] border border-white/10 flex flex-col justify-between hover:border-[#D6B25E]/40 transition-colors"
               >
                 <div>
                   <CheckCircle2
-                    className="w-4 h-4 text-[#C0C5CC] mb-3"
+                    className="w-4 h-4 text-[#E7C878] mb-2.5"
                     aria-hidden="true"
                   />
                   <h4 className="text-sm font-semibold text-white leading-snug">
                     {cap.title}
                   </h4>
-                  <p className="mt-2 text-xs text-[#C0C5CC] leading-relaxed">
+                  <p className="mt-1.5 text-xs text-[#94A3B8] leading-relaxed">
                     {cap.detail}
                   </p>
                 </div>
@@ -130,24 +130,23 @@ export const LexiaAISection: React.FC<LexiaAISectionProps> = ({ onPlatformAction
         </div>
 
         {/* 8-Step Interactive RAG Architecture */}
-        <div className="rounded-xl bg-[#111318] border border-[#292D33] p-6 sm:p-8">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#292D33] pb-6 mb-6">
+        <div className="rounded-[24px] bg-[#0B1020] border border-white/10 p-6 sm:p-8">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-5 mb-6">
             <div>
-              <p className="text-xs font-mono-tech uppercase tracking-wider text-[#C0C5CC]">
+              <p className="text-xs font-mono-tech uppercase tracking-wider text-[#E7C878]">
                 Sistema RAG Jurídico
               </p>
               <h3 className="font-serif-display text-2xl sm:text-3xl font-semibold text-white mt-1">
                 Proceso de razonamiento y validación en 8 etapas
               </h3>
             </div>
-            <p className="text-xs sm:text-sm text-[#C0C5CC] max-w-md">
+            <p className="text-xs sm:text-sm text-[#CBD5E1] max-w-md">
               Selecciona cada etapa para inspeccionar cómo LEXIA AI recupera normas, verifica su
               vigencia y valida citas antes de responder.
             </p>
           </div>
 
           <div className="grid lg:grid-cols-12 gap-6 items-start">
-            {/* Step buttons */}
             <div className="lg:col-span-7 grid sm:grid-cols-2 gap-2.5">
               {RAG_STEPS.map((item, idx) => {
                 const isActive = idx === selectedStep;
@@ -156,13 +155,17 @@ export const LexiaAISection: React.FC<LexiaAISectionProps> = ({ onPlatformAction
                     key={item.step}
                     type="button"
                     onClick={() => setSelectedStep(idx)}
-                    className={`text-left p-3.5 rounded-lg border transition-colors cursor-pointer flex items-start gap-3 ${
+                    className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer flex items-start gap-3 ${
                       isActive
-                        ? 'bg-[#0A1F3D] border-[#C0C5CC] text-white'
-                        : 'bg-[#181B22] border-[#292D33] text-[#C0C5CC] hover:border-[#475467] hover:text-white'
+                        ? 'bg-[#111827] border-[#D6B25E] text-white'
+                        : 'bg-[#05070F]/70 border-white/10 text-[#94A3B8] hover:border-white/25 hover:text-white'
                     }`}
                   >
-                    <span className="font-mono-tech text-xs text-[#C0C5CC] mt-0.5 tabular-nums">
+                    <span
+                      className={`font-mono-tech text-xs mt-0.5 tabular-nums ${
+                        isActive ? 'text-[#E7C878]' : 'text-[#64748B]'
+                      }`}
+                    >
                       {item.step}
                     </span>
                     <span className="text-sm font-medium leading-snug">{item.title}</span>
@@ -171,22 +174,21 @@ export const LexiaAISection: React.FC<LexiaAISectionProps> = ({ onPlatformAction
               })}
             </div>
 
-            {/* Active Step Detail Card */}
-            <div className="lg:col-span-5 p-6 rounded-xl bg-[#0A1F3D]/60 border border-[#C0C5CC]/30 flex flex-col justify-between min-h-[220px]">
+            <div className="lg:col-span-5 p-6 rounded-2xl bg-[#111827] border border-[#D6B25E]/30 flex flex-col justify-between min-h-[220px]">
               <div>
-                <div className="text-xs font-mono-tech text-[#C0C5CC] uppercase tracking-wider">
+                <div className="text-xs font-mono-tech text-[#E7C878] uppercase tracking-wider">
                   Etapa {activeRagStep.step} de 08
                 </div>
                 <h4 className="font-serif-display text-2xl font-semibold text-white mt-2">
                   {activeRagStep.title}
                 </h4>
-                <p className="mt-3 text-sm text-[#E4E7EC] leading-relaxed">
+                <p className="mt-3 text-sm text-[#CBD5E1] leading-relaxed">
                   {activeRagStep.description}
                 </p>
               </div>
-              <div className="mt-6 pt-4 border-t border-white/15 flex items-center justify-between text-xs text-[#C0C5CC]">
+              <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-between text-xs text-[#94A3B8]">
                 <span>Control de trazabilidad</span>
-                <span className="font-mono-tech">Verificación previa a respuesta</span>
+                <span className="font-mono-tech text-[#E7C878]">Verificación previa</span>
               </div>
             </div>
           </div>

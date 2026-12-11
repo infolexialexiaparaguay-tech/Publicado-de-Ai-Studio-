@@ -1,21 +1,109 @@
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import http from 'http';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { CODIGOS_PARAGUAY } from './src/data/normativeIndex';
 
 dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+const BOOT_TIME = Date.now();
 
+// Confiar en proxy inverso (Google Cloud Run / Nginx) para resolver req.ip correctamente
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
 app.use(express.json({ limit: '15mb' }));
 
-// Setup Gemini API Server-Side
+// Cabeceras de seguridad compatibles con iframe de AI Studio y despliegue autónomo
+app.use((req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+  const allowedOriginsRaw = process.env.ALLOWED_ORIGIN?.trim();
+  const origin = req.headers.origin;
+  if (allowedOriginsRaw && origin && req.path.startsWith('/api/')) {
+    const allowed = allowedOriginsRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (allowed.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, x-lexia-workspace-id'
+      );
+    }
+  }
+  if (req.method === 'OPTIONS' && req.path.startsWith('/api/')) {
+    return res.status(204).end();
+  }
+  return next();
+});
+
+// --- Rate Limiter en memoria por IP (protección de backend sin dependencias externas) ---
+interface RateBucket {
+  timestamps: number[];
+}
+
+function createRateLimiter(options: { windowMs: number; maxRequests: number; label: string }) {
+  const buckets = new Map<string, RateBucket>();
+
+  return (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    const key = `${options.label}:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    const existing = buckets.get(key) || { timestamps: [] };
+    const recent = existing.timestamps.filter((t) => now - t < options.windowMs);
+
+    if (recent.length >= options.maxRequests) {
+      const oldest = recent[0] || now;
+      const retryAfterSeconds = Math.max(1, Math.ceil((options.windowMs - (now - oldest)) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+      return res.status(429).json({
+        error: `Límite temporal de solicitudes alcanzado (${options.maxRequests} por minuto en ${options.label}). Reintenta en ${retryAfterSeconds}s.`,
+        code: 'RATE_LIMITED',
+        retryAfterSeconds,
+      });
+    }
+
+    recent.push(now);
+    buckets.set(key, { timestamps: recent });
+
+    // Limpieza periódica liviana
+    if (buckets.size > 2000) {
+      for (const [bKey, bucket] of buckets.entries()) {
+        if (bucket.timestamps.every((t) => now - t >= options.windowMs)) {
+          buckets.delete(bKey);
+        }
+      }
+    }
+
+    return next();
+  };
+}
+
+const aiRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 25,
+  label: 'ai-endpoints',
+});
+
+const generalApiRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 90,
+  label: 'api-general',
+});
+
+app.use('/api', generalApiRateLimiter);
+
+// --- Setup Gemini API Server-Side ---
 const apiKey = process.env.GEMINI_API_KEY?.trim();
 const ai = apiKey
   ? new GoogleGenAI({
@@ -27,6 +115,40 @@ const ai = apiKey
       },
     })
   : null;
+
+// --- Perfiles explícitos de Modelo, Temperatura y ThinkingLevel ---
+export const MODEL_MODE_PROFILES = {
+  Fast: {
+    model: 'gemini-3.5-flash-lite',
+    temperature: 0.2 as number | undefined,
+    thinkingLevel: null as ThinkingLevel | null,
+    note: 'Baja latencia con temperatura determinística 0.2 para respuestas jurídicas directas.',
+  },
+  Pro: {
+    model: 'gemini-4-hydrogen',
+    temperature: undefined as number | undefined,
+    thinkingLevel: ThinkingLevel.LOW,
+    note: 'ThinkingLevel.LOW; temperatura omitida según especificación SDK Gemini 4.',
+  },
+  Research: {
+    model: 'gemini-4-hydrogen',
+    temperature: undefined as number | undefined,
+    thinkingLevel: ThinkingLevel.HIGH,
+    note: 'ThinkingLevel.HIGH para análisis complejo; temperatura omitida según especificación SDK Gemini 4.',
+  },
+  AnalisisDocumental: {
+    model: 'gemini-4-hydrogen',
+    temperature: undefined as number | undefined,
+    thinkingLevel: ThinkingLevel.LOW,
+    note: 'JSON estructurado con responseSchema estricto y ThinkingLevel.LOW.',
+  },
+  RedactorForense: {
+    model: 'gemini-4-hydrogen',
+    temperature: undefined as number | undefined,
+    thinkingLevel: ThinkingLevel.LOW,
+    note: 'Redacción formal PY con marcadores [COMPLETAR: ...] y ThinkingLevel.LOW.',
+  },
+} as const;
 
 const SYSTEM_INSTRUCTION_BASE = `Eres LEXIA AI, el Asistente Jurídico de Inteligencia Artificial de LexIAParaguay especializado en el ordenamiento jurídico de la República del Paraguay.
 
@@ -125,27 +247,404 @@ const LEGAL_SOURCE_MAP: Record<string, { leyRef: string; label: string; url: str
   },
 };
 
-function getSafeFastApiBaseUrl(): string | null {
-  const raw = process.env.LEXIAPY_FASTAPI_BASE_URL?.trim();
-  if (!raw) return null;
+function isBlockedPrivateOrMetadataHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === '169.254.169.254' ||
+    lower === 'metadata.google.internal' ||
+    lower.startsWith('10.') ||
+    lower.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(lower)
+  );
+}
+
+function getSafeExternalHttpsUrl(raw?: string): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
   try {
-    const parsed = new URL(raw);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString().replace(/\/+$/, '');
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
     }
+    if (isBlockedPrivateOrMetadataHost(parsed.hostname)) {
+      return null;
+    }
+    return parsed.toString().replace(/\/+$/, '');
   } catch {
     return null;
   }
-  return null;
 }
+
+export function getSafeFastApiBaseUrl(): string | null {
+  return getSafeExternalHttpsUrl(process.env.LEXIAPY_FASTAPI_BASE_URL);
+}
+
+function getSupabaseServerConfig(): { url: string; anonKey: string; pgvectorRpc: string } | null {
+  const url = getSafeExternalHttpsUrl(
+    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
+  );
+  const anonKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+  if (!url || !anonKey) return null;
+  return {
+    url,
+    anonKey,
+    pgvectorRpc: (process.env.SUPABASE_PGVECTOR_RPC || 'match_normativa_py').trim(),
+  };
+}
+
+// --- Motor RAG Híbrido Real y Extensible ---
+interface RetrievedNormativeFragment {
+  ley: string;
+  numero: string;
+  titulo: string;
+  estado: string;
+  contenido: string;
+  url: string;
+  sourceType: 'corpus-curado-local' | 'supabase-pgvector' | 'fastapi-rag';
+  score: number;
+}
+
+interface RagTrace {
+  groundingMode: 'hybrid-local-lexical' | 'pgvector+local' | 'fastapi+local';
+  retrievedCount: number;
+  retrievedRefs: Array<{ ley: string; numero: string; titulo: string; url: string; sourceType: string }>;
+  externalConnectorsPending: string[];
+}
+
+function normalizeForSearch(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ');
+}
+
+async function retrieveNormativeContext(
+  query: string,
+  materia: string
+): Promise<{ contextBlock: string; ragTrace: RagTrace }> {
+  const normQuery = normalizeForSearch(query);
+  const normMateria = normalizeForSearch(materia);
+  const tokens = Array.from(
+    new Set(normQuery.split(/\s+/).filter((t) => t.length >= 3))
+  ).slice(0, 20);
+
+  const candidates: RetrievedNormativeFragment[] = [];
+
+  for (const code of CODIGOS_PARAGUAY) {
+    const codeCat = normalizeForSearch(code.categoria);
+    const codeName = normalizeForSearch(`${code.ley} ${code.nombre} ${code.descripcion}`);
+    const materiaBoost = codeCat === normMateria || codeName.includes(normMateria) ? 6 : 0;
+
+    for (const art of code.articulosClave) {
+      const hay = normalizeForSearch(`${art.numero} ${art.titulo} ${art.contenido} ${code.ley}`);
+      let score = materiaBoost;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) {
+          score += tok.length >= 5 ? 3 : 2;
+        }
+      }
+      if (score >= 4) {
+        candidates.push({
+          ley: code.ley,
+          numero: art.numero,
+          titulo: art.titulo,
+          estado: art.estado || code.estadoNorma,
+          contenido: art.contenido,
+          url: code.fuenteOficialUrl,
+          sourceType: 'corpus-curado-local',
+          score,
+        });
+      }
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const topFragments: RetrievedNormativeFragment[] = candidates.slice(0, 4);
+
+  let groundingMode: RagTrace['groundingMode'] = 'hybrid-local-lexical';
+
+  // Conector extensible 1: Supabase pgvector (solo si hay credenciales y RPC configurados)
+  const sbConfig = getSupabaseServerConfig();
+  if (sbConfig && ai && process.env.SUPABASE_PGVECTOR_RPC?.trim()) {
+    try {
+      const embRes = await ai.models.embedContent({
+        model: 'gemini-embedding-2',
+        contents: query.slice(0, 2000),
+      });
+      const embedding = embRes.embeddings?.[0]?.values;
+      if (Array.isArray(embedding) && embedding.length > 0) {
+        const rpcRes = await fetch(`${sbConfig.url}/rest/v1/rpc/${encodeURIComponent(sbConfig.pgvectorRpc)}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: sbConfig.anonKey,
+            Authorization: `Bearer ${sbConfig.anonKey}`,
+          },
+          body: JSON.stringify({
+            query_embedding: embedding,
+            match_count: 4,
+            filter_materia: materia,
+          }),
+          signal: AbortSignal.timeout(2500),
+        });
+        if (rpcRes.ok) {
+          const rows = (await rpcRes.json()) as Array<{
+            ley?: string;
+            numero?: string;
+            titulo?: string;
+            contenido?: string;
+            url?: string;
+            similarity?: number;
+          }>;
+          if (Array.isArray(rows) && rows.length > 0) {
+            groundingMode = 'pgvector+local';
+            for (const row of rows.slice(0, 4)) {
+              if (row.contenido) {
+                topFragments.unshift({
+                  ley: row.ley || 'Norma PY (pgvector)',
+                  numero: row.numero || 'Art.',
+                  titulo: row.titulo || 'Fragmento recuperado',
+                  estado: 'Vigente (índice vectorial)',
+                  contenido: String(row.contenido).slice(0, 900),
+                  url: row.url || 'https://www.bacn.gov.py/leyes-paraguayas',
+                  sourceType: 'supabase-pgvector',
+                  score: 99,
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Degrada limpiamente al índice curado local sin bloquear la consulta
+    }
+  }
+
+  // Conector extensible 2: FastAPI RAG externo (solo si LEXIAPY_FASTAPI_BASE_URL está configurado)
+  const fastApiUrl = getSafeFastApiBaseUrl();
+  if (fastApiUrl) {
+    try {
+      const faRes = await fetch(`${fastApiUrl}/rag/retrieve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: query.slice(0, 1500), materia, top_k: 3 }),
+        signal: AbortSignal.timeout(2500),
+      });
+      if (faRes.ok) {
+        const faJson = (await faRes.json()) as {
+          fragments?: Array<{ ley?: string; numero?: string; titulo?: string; contenido?: string; url?: string }>;
+        };
+        if (Array.isArray(faJson.fragments) && faJson.fragments.length > 0) {
+          groundingMode = 'fastapi+local';
+          for (const frag of faJson.fragments.slice(0, 3)) {
+            if (frag.contenido) {
+              topFragments.unshift({
+                ley: frag.ley || 'Normativa externa',
+                numero: frag.numero || 'Ref.',
+                titulo: frag.titulo || 'Fragmento FastAPI',
+                estado: 'Verificado externamente',
+                contenido: String(frag.contenido).slice(0, 900),
+                url: frag.url || 'https://www.bacn.gov.py/leyes-paraguayas',
+                sourceType: 'fastapi-rag',
+                score: 95,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Mantiene operación con índice local
+    }
+  }
+
+  const finalFragments = topFragments.slice(0, 5);
+  const externalConnectorsPending: string[] = [];
+  if (!sbConfig) externalConnectorsPending.push('Supabase pgvector');
+  if (!process.env.FIRECRAWL_API_KEY) externalConnectorsPending.push('Firecrawl');
+  if (!process.env.MCP_SERVER_URL) externalConnectorsPending.push('MCP Server');
+
+  const contextBlock =
+    finalFragments.length > 0
+      ? `Fragmentos normativos recuperados por el motor RAG (${groundingMode}) para fundamentar la respuesta (no inventes artículos fuera de lo verificado):\n` +
+        finalFragments
+          .map(
+            (f, i) =>
+              `[${i + 1}] ${f.ley} · ${f.numero} (${f.titulo}) [${f.estado}]: ${f.contenido} (Fuente: ${f.url})`
+          )
+          .join('\n')
+      : 'Sin coincidencia literal exacta en el índice local curado para esta consulta; aplica rigor normativo paraguayo general y advierte verificación directa en BACN/PJ/CSJ si se requieren artículos específicos.';
+
+  return {
+    contextBlock,
+    ragTrace: {
+      groundingMode,
+      retrievedCount: finalFragments.length,
+      retrievedRefs: finalFragments.map((f) => ({
+        ley: f.ley,
+        numero: f.numero,
+        titulo: f.titulo,
+        url: f.url,
+        sourceType: f.sourceType,
+      })),
+      externalConnectorsPending,
+    },
+  };
+}
+
+function buildChatGenerationPayload(params: {
+  messages: Array<{ role: string; text: string }>;
+  materia: string;
+  mode: string;
+  documentContext: string;
+  expedienteContext: string;
+  ragContextBlock: string;
+}) {
+  const { messages, materia, mode, documentContext, expedienteContext, ragContextBlock } = params;
+
+  const profile =
+    mode === 'Fast'
+      ? MODEL_MODE_PROFILES.Fast
+      : mode === 'Research'
+        ? MODEL_MODE_PROFILES.Research
+        : MODEL_MODE_PROFILES.Pro;
+
+  const contents = messages.map((m) => ({
+    role: m.role === 'ai' ? 'model' : 'user',
+    parts: [{ text: m.text.slice(0, 12000) }],
+  }));
+
+  const extraContextParts: string[] = [
+    `Fuero / Materia seleccionada: ${materia}.`,
+    `Modo de análisis solicitado: ${mode}.`,
+    ragContextBlock,
+  ];
+
+  if (typeof expedienteContext === 'string' && expedienteContext.trim()) {
+    extraContextParts.push(
+      `Contexto del expediente activo (datos aportados por el profesional):\n${expedienteContext.trim().slice(0, 4000)}`
+    );
+  }
+
+  if (typeof documentContext === 'string' && documentContext.trim()) {
+    extraContextParts.push(
+      `Texto de documento adjunto para análisis (distingue hechos del documento de inferencias):\n"""\n${documentContext.trim().slice(0, 10000)}\n"""`
+    );
+  }
+
+  const systemInstruction = `${SYSTEM_INSTRUCTION_BASE}\n\n${extraContextParts.join('\n\n')}`;
+
+  const config: Record<string, unknown> = {
+    systemInstruction,
+  };
+
+  if (typeof profile.temperature === 'number') {
+    config.temperature = profile.temperature;
+  }
+
+  if (profile.thinkingLevel) {
+    config.thinkingConfig = {
+      thinkingLevel: profile.thinkingLevel,
+    };
+  }
+
+  return { modelName: profile.model, contents, config };
+}
+
+function isTransientUpstreamError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED')
+  );
+}
+
+function formatFriendlyUpstreamError(err: unknown): string {
+  if (isTransientUpstreamError(err)) {
+    return 'El proveedor de IA experimenta alta demanda temporal (503). Reintenta en unos segundos o cambia al modo Pro.';
+  }
+  return err instanceof Error ? err.message : 'Error consultando el servicio de IA jurídica.';
+}
+
+function buildCitationFromResponse(responseText: string, materia: string) {
+  const artMatch = responseText.match(/Art(?:[íi]culo|\.)?\s*(\d+[\w\-]*)/i);
+  const sourceMeta = LEGAL_SOURCE_MAP[materia] || {
+    leyRef: 'Legislación Paraguaya',
+    label: 'Poder Judicial PY',
+    url: 'https://www.pj.gov.py/',
+  };
+
+  return {
+    art: artMatch ? `Art. ${artMatch[1]} · ${sourceMeta.leyRef}` : sourceMeta.leyRef,
+    label: `${materia} · ${sourceMeta.label}`,
+    url: sourceMeta.url,
+    text: responseText,
+  };
+}
+
+// --- API: Healthcheck para Cloud Run / Kubernetes / monitoreo externo ---
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    service: 'LexIAParaguay',
+    uptimeSeconds: Math.floor((Date.now() - BOOT_TIME) / 1000),
+    timestamp: new Date().toISOString(),
+  });
+});
 
 // --- API: Panel / Integration Status ---
 app.get('/api/panel', (_req: Request, res: Response) => {
   const fastApiUrl = getSafeFastApiBaseUrl();
+  const sbConfig = getSupabaseServerConfig();
+  const clientSbConfigured = Boolean(
+    process.env.VITE_SUPABASE_URL?.trim() && process.env.VITE_SUPABASE_ANON_KEY?.trim()
+  );
+
   res.json({
     platform: 'LexIAParaguay',
     backendMode: fastApiUrl ? 'express+fastapi-compat' : 'express-integrated',
+    persistenceMode: sbConfig
+      ? 'supabase-server-proxy'
+      : clientSbConfigured
+        ? 'supabase-client-rest'
+        : 'localStorage-fallback',
+    streamingEnabled: true,
+    rateLimitActive: true,
     timestamp: new Date().toISOString(),
+    modelProfiles: {
+      Fast: {
+        model: MODEL_MODE_PROFILES.Fast.model,
+        temperature: MODEL_MODE_PROFILES.Fast.temperature,
+        thinkingLevel: 'Omitido (baja latencia)',
+      },
+      Pro: {
+        model: MODEL_MODE_PROFILES.Pro.model,
+        temperature: 'SDK default (omitida en Gemini 4)',
+        thinkingLevel: MODEL_MODE_PROFILES.Pro.thinkingLevel,
+      },
+      Research: {
+        model: MODEL_MODE_PROFILES.Research.model,
+        temperature: 'SDK default (omitida en Gemini 4)',
+        thinkingLevel: MODEL_MODE_PROFILES.Research.thinkingLevel,
+      },
+      AnalisisDocumental: {
+        model: MODEL_MODE_PROFILES.AnalisisDocumental.model,
+        temperature: 'SDK default (omitida en Gemini 4)',
+        thinkingLevel: MODEL_MODE_PROFILES.AnalisisDocumental.thinkingLevel,
+      },
+      RedactorForense: {
+        model: MODEL_MODE_PROFILES.RedactorForense.model,
+        temperature: 'SDK default (omitida en Gemini 4)',
+        thinkingLevel: MODEL_MODE_PROFILES.RedactorForense.thinkingLevel,
+      },
+    },
     integrations: {
       expressBackend: {
         configured: true,
@@ -158,6 +657,12 @@ app.get('/api/panel', (_req: Request, res: Response) => {
         required: true,
         status: ai ? 'operativo' : 'pendiente_configuracion',
         envVars: ['GEMINI_API_KEY'],
+      },
+      ragNormativoHibrido: {
+        configured: true,
+        required: false,
+        status: sbConfig && process.env.SUPABASE_PGVECTOR_RPC ? 'pgvector_y_local' : 'corpus_local_activo',
+        envVars: ['SUPABASE_URL', 'SUPABASE_PGVECTOR_RPC'],
       },
       fastApiBackend: {
         configured: Boolean(fastApiUrl),
@@ -175,12 +680,9 @@ app.get('/api/panel', (_req: Request, res: Response) => {
         envVars: ['VITE_FIREBASE_API_KEY', 'FIREBASE_PROJECT_ID'],
       },
       supabase: {
-        configured: Boolean(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL),
+        configured: Boolean(sbConfig),
         required: false,
-        status:
-          process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
-            ? 'configurado'
-            : 'pendiente_configuracion',
+        status: sbConfig ? 'configurado' : 'pendiente_configuracion',
         envVars: ['SUPABASE_URL', 'SUPABASE_ANON_KEY'],
       },
       openai: {
@@ -205,8 +707,125 @@ app.get('/api/panel', (_req: Request, res: Response) => {
   });
 });
 
-// --- API: Chat Endpoint ---
-app.post('/api/chat', async (req: Request, res: Response) => {
+// --- API: Persistencia en la nube opcional vía Supabase PostgREST proxy ---
+const ALLOWED_STATE_KEYS = new Set([
+  'expedientes',
+  'clientes',
+  'tasks',
+  'documents',
+  'automations',
+  'conversations',
+  'session',
+  'theme',
+]);
+
+function parseWorkspaceScope(req: Request): string {
+  const raw = String(req.headers['x-lexia-workspace-id'] || 'default').trim();
+  const sanitized = raw.replace(/[^a-zA-Z0-9._@-]/g, '').slice(0, 80);
+  return sanitized.length >= 3 ? sanitized : 'default';
+}
+
+app.get('/api/state/:recordKey', async (req: Request, res: Response) => {
+  const { recordKey } = req.params;
+  if (!ALLOWED_STATE_KEYS.has(recordKey)) {
+    return res.status(400).json({ error: 'Clave de persistencia no permitida.' });
+  }
+  const sb = getSupabaseServerConfig();
+  if (!sb) {
+    return res.json({ configured: false, mode: 'local-fallback', data: null });
+  }
+  const workspaceKey = parseWorkspaceScope(req);
+  try {
+    const endpoint = `${sb.url}/rest/v1/lexia_workspace_state?workspace_key=eq.${encodeURIComponent(workspaceKey)}&record_key=eq.${encodeURIComponent(recordKey)}&select=payload,updated_at&limit=1`;
+    const sbRes = await fetch(endpoint, {
+      headers: {
+        apikey: sb.anonKey,
+        Authorization: `Bearer ${sb.anonKey}`,
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!sbRes.ok) {
+      return res.json({ configured: true, mode: 'local-fallback', data: null });
+    }
+    const rows = (await sbRes.json()) as Array<{ payload?: unknown; updated_at?: string }>;
+    return res.json({
+      configured: true,
+      mode: 'supabase-server-proxy',
+      data: rows[0]?.payload ?? null,
+      updatedAt: rows[0]?.updated_at ?? null,
+    });
+  } catch {
+    return res.json({ configured: true, mode: 'local-fallback', data: null });
+  }
+});
+
+app.put('/api/state/:recordKey', async (req: Request, res: Response) => {
+  const { recordKey } = req.params;
+  if (!ALLOWED_STATE_KEYS.has(recordKey)) {
+    return res.status(400).json({ error: 'Clave de persistencia no permitida.' });
+  }
+  const sb = getSupabaseServerConfig();
+  if (!sb) {
+    return res.json({ configured: false, mode: 'local-fallback', savedInCloud: false });
+  }
+  const workspaceKey = parseWorkspaceScope(req);
+  const payload = req.body?.payload;
+  try {
+    const endpoint = `${sb.url}/rest/v1/lexia_workspace_state?on_conflict=workspace_key,record_key`;
+    const sbRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: sb.anonKey,
+        Authorization: `Bearer ${sb.anonKey}`,
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify({
+        workspace_key: workspaceKey,
+        record_key: recordKey,
+        payload,
+        updated_at: new Date().toISOString(),
+      }),
+      signal: AbortSignal.timeout(4000),
+    });
+    return res.json({
+      configured: true,
+      mode: sbRes.ok ? 'supabase-server-proxy' : 'local-fallback',
+      savedInCloud: sbRes.ok,
+    });
+  } catch {
+    return res.json({ configured: true, mode: 'local-fallback', savedInCloud: false });
+  }
+});
+
+app.delete('/api/state/:recordKey', async (req: Request, res: Response) => {
+  const { recordKey } = req.params;
+  if (!ALLOWED_STATE_KEYS.has(recordKey)) {
+    return res.status(400).json({ error: 'Clave de persistencia no permitida.' });
+  }
+  const sb = getSupabaseServerConfig();
+  if (!sb) {
+    return res.json({ configured: false, deletedInCloud: false });
+  }
+  const workspaceKey = parseWorkspaceScope(req);
+  try {
+    const endpoint = `${sb.url}/rest/v1/lexia_workspace_state?workspace_key=eq.${encodeURIComponent(workspaceKey)}&record_key=eq.${encodeURIComponent(recordKey)}`;
+    const sbRes = await fetch(endpoint, {
+      method: 'DELETE',
+      headers: {
+        apikey: sb.anonKey,
+        Authorization: `Bearer ${sb.anonKey}`,
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    return res.json({ configured: true, deletedInCloud: sbRes.ok });
+  } catch {
+    return res.json({ configured: true, deletedInCloud: false });
+  }
+});
+
+// --- API: Chat Endpoint (JSON síncrono conservado 100% compatible) ---
+app.post('/api/chat', aiRateLimiter, async (req: Request, res: Response) => {
   try {
     const {
       messages,
@@ -242,48 +861,48 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'El mensaje no puede estar vacío.' });
     }
 
-    const isLite = mode === 'Fast';
-    const modelName = isLite ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+    const lastUserText =
+      [...sanitizedMessages].reverse().find((m) => m.role !== 'ai')?.text ||
+      sanitizedMessages[sanitizedMessages.length - 1].text;
 
-    const contents = sanitizedMessages.map((m) => ({
-      role: m.role === 'ai' ? 'model' : 'user',
-      parts: [{ text: m.text.slice(0, 12000) }],
-    }));
-
-    const extraContextParts: string[] = [
-      `Fuero / Materia seleccionada: ${materia}.`,
-      `Modo de análisis solicitado: ${mode}.`,
-    ];
-
-    if (typeof expedienteContext === 'string' && expedienteContext.trim()) {
-      extraContextParts.push(
-        `Contexto del expediente activo (datos aportados por el profesional):\n${expedienteContext.trim().slice(0, 4000)}`
-      );
-    }
-
-    if (typeof documentContext === 'string' && documentContext.trim()) {
-      extraContextParts.push(
-        `Texto de documento adjunto para análisis (distingue hechos del documento de inferencias):\n"""\n${documentContext.trim().slice(0, 10000)}\n"""`
-      );
-    }
-
-    const systemInstruction = `${SYSTEM_INSTRUCTION_BASE}\n\n${extraContextParts.join('\n\n')}`;
-
-    const config: Record<string, unknown> = {
-      systemInstruction,
-    };
-
-    if (!isLite) {
-      config.thinkingConfig = {
-        thinkingLevel: mode === 'Research' ? ThinkingLevel.HIGH : ThinkingLevel.LOW,
-      };
-    }
-
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents,
-      config,
+    const { contextBlock, ragTrace } = await retrieveNormativeContext(lastUserText, String(materia));
+    const { modelName, contents, config } = buildChatGenerationPayload({
+      messages: sanitizedMessages,
+      materia: String(materia),
+      mode: String(mode),
+      documentContext: typeof documentContext === 'string' ? documentContext : '',
+      expedienteContext: typeof expedienteContext === 'string' ? expedienteContext : '',
+      ragContextBlock: contextBlock,
     });
+
+    let usedModel = modelName;
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: usedModel,
+        contents,
+        config,
+      });
+    } catch (primaryErr) {
+      if (isTransientUpstreamError(primaryErr) && usedModel !== 'gemini-4-hydrogen') {
+        const fallbackPayload = buildChatGenerationPayload({
+          messages: sanitizedMessages,
+          materia: String(materia),
+          mode: 'Pro',
+          documentContext: typeof documentContext === 'string' ? documentContext : '',
+          expedienteContext: typeof expedienteContext === 'string' ? expedienteContext : '',
+          ragContextBlock: contextBlock,
+        });
+        usedModel = fallbackPayload.modelName;
+        response = await ai.models.generateContent({
+          model: usedModel,
+          contents: fallbackPayload.contents,
+          config: fallbackPayload.config,
+        });
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const responseText = (response.text || '').trim();
     if (!responseText) {
@@ -293,38 +912,180 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       });
     }
 
-    const artMatch = responseText.match(/Art(?:[íi]culo|\.)?\s*(\d+[\w\-]*)/i);
-    const sourceMeta = LEGAL_SOURCE_MAP[materia] || {
-      leyRef: 'Legislación Paraguaya',
-      label: 'Poder Judicial PY',
-      url: 'https://www.pj.gov.py/',
-    };
-
-    const citation = {
-      art: artMatch ? `Art. ${artMatch[1]} · ${sourceMeta.leyRef}` : sourceMeta.leyRef,
-      label: `${materia} · ${sourceMeta.label}`,
-      url: sourceMeta.url,
-      text: responseText,
-    };
+    const citation = buildCitationFromResponse(responseText, String(materia));
 
     return res.json({
       text: responseText,
       citation,
       materia,
-      modelUsed: modelName,
+      modelUsed: usedModel,
+      ragTrace,
     });
   } catch (error: unknown) {
     console.error('Chat API Error:', error);
-    const message = error instanceof Error ? error.message : 'Error consultando el servicio de IA jurídica.';
-    return res.status(500).json({
-      error: message,
-      code: 'UPSTREAM_ERROR',
+    const statusCode = isTransientUpstreamError(error) ? 503 : 500;
+    return res.status(statusCode).json({
+      error: formatFriendlyUpstreamError(error),
+      code: isTransientUpstreamError(error) ? 'UPSTREAM_UNAVAILABLE' : 'UPSTREAM_ERROR',
     });
   }
 });
 
+// --- API: Chat Streaming SSE (respuesta incremental en vivo) ---
+app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) => {
+  const sendSse = (event: string, data: unknown) => {
+    if (!res.writableEnded) {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    }
+  };
+
+  try {
+    const {
+      messages,
+      materia = 'Laboral',
+      mode = 'Pro',
+      documentContext = '',
+      expedienteContext = '',
+    } = req.body || {};
+
+    if (!messages || !Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: 'Se requiere el historial de mensajes.' });
+    }
+
+    if (!ai) {
+      return res.status(503).json({
+        error: 'El servicio de IA (GEMINI_API_KEY) no está configurado en el servidor.',
+        code: 'MISSING_API_KEY',
+      });
+    }
+
+    const sanitizedMessages = messages
+      .filter((m: unknown): m is { role: string; text: string } => {
+        return (
+          typeof m === 'object' &&
+          m !== null &&
+          typeof (m as { text?: unknown }).text === 'string' &&
+          (m as { text: string }).text.trim().length > 0
+        );
+      })
+      .slice(-20);
+
+    if (sanitizedMessages.length === 0) {
+      return res.status(400).json({ error: 'El mensaje no puede estar vacío.' });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const t0 = Date.now();
+    sendSse('status', {
+      stage: 'rag',
+      message: `Recuperando normativa vigente en ${materia}...`,
+    });
+
+    const lastUserText =
+      [...sanitizedMessages].reverse().find((m) => m.role !== 'ai')?.text ||
+      sanitizedMessages[sanitizedMessages.length - 1].text;
+
+    const { contextBlock, ragTrace } = await retrieveNormativeContext(lastUserText, String(materia));
+    const { modelName, contents, config } = buildChatGenerationPayload({
+      messages: sanitizedMessages,
+      materia: String(materia),
+      mode: String(mode),
+      documentContext: typeof documentContext === 'string' ? documentContext : '',
+      expedienteContext: typeof expedienteContext === 'string' ? expedienteContext : '',
+      ragContextBlock: contextBlock,
+    });
+
+    sendSse('status', {
+      stage: 'model',
+      message: `Analizando con ${modelName} (${mode})...`,
+      modelUsed: modelName,
+      ragTrace,
+    });
+
+    let usedModel = modelName;
+    let stream;
+    try {
+      stream = await ai.models.generateContentStream({
+        model: usedModel,
+        contents,
+        config,
+      });
+    } catch (primaryErr) {
+      if (isTransientUpstreamError(primaryErr) && usedModel !== 'gemini-4-hydrogen') {
+        const fallbackPayload = buildChatGenerationPayload({
+          messages: sanitizedMessages,
+          materia: String(materia),
+          mode: 'Pro',
+          documentContext: typeof documentContext === 'string' ? documentContext : '',
+          expedienteContext: typeof expedienteContext === 'string' ? expedienteContext : '',
+          ragContextBlock: contextBlock,
+        });
+        usedModel = fallbackPayload.modelName;
+        sendSse('status', {
+          stage: 'model',
+          message: `Reasignando a ${usedModel} por demanda temporal...`,
+          modelUsed: usedModel,
+          ragTrace,
+        });
+        stream = await ai.models.generateContentStream({
+          model: usedModel,
+          contents: fallbackPayload.contents,
+          config: fallbackPayload.config,
+        });
+      } else {
+        throw primaryErr;
+      }
+    }
+
+    let fullText = '';
+    for await (const chunk of stream) {
+      const delta = chunk.text || '';
+      if (delta) {
+        fullText += delta;
+        sendSse('chunk', { delta });
+      }
+    }
+
+    const trimmed = fullText.trim();
+    if (!trimmed) {
+      sendSse('error', {
+        error: 'El modelo no devolvió contenido legible para esta consulta.',
+        code: 'EMPTY_RESPONSE',
+      });
+      return res.end();
+    }
+
+    const citation = buildCitationFromResponse(trimmed, String(materia));
+    sendSse('done', {
+      text: trimmed,
+      citation,
+      materia,
+      modelUsed: usedModel,
+      ragTrace,
+      timingMs: Date.now() - t0,
+    });
+    return res.end();
+  } catch (error: unknown) {
+    console.error('Chat Stream API Error:', error);
+    const message = formatFriendlyUpstreamError(error);
+    if (!res.headersSent) {
+      return res.status(isTransientUpstreamError(error) ? 503 : 500).json({
+        error: message,
+        code: isTransientUpstreamError(error) ? 'UPSTREAM_UNAVAILABLE' : 'UPSTREAM_ERROR',
+      });
+    }
+    sendSse('error', { error: message, code: 'UPSTREAM_ERROR' });
+    return res.end();
+  }
+});
+
 // --- API: Analyze Document Endpoint ---
-app.post('/api/analyze-document', async (req: Request, res: Response) => {
+app.post('/api/analyze-document', aiRateLimiter, async (req: Request, res: Response) => {
   try {
     const { documentText, documentName = 'Documento jurídico' } = req.body || {};
     if (typeof documentText !== 'string' || !documentText.trim()) {
@@ -338,6 +1099,7 @@ app.post('/api/analyze-document', async (req: Request, res: Response) => {
       });
     }
 
+    const profile = MODEL_MODE_PROFILES.AnalisisDocumental;
     const prompt = `Analiza el siguiente documento jurídico ("${String(documentName).slice(0, 120)}") bajo la legislación vigente de la República del Paraguay.
 Reglas:
 - Distingue estrictamente entre hechos literales del texto y riesgos jurídicos detectados.
@@ -349,37 +1111,47 @@ Documento:
 ${documentText.slice(0, 14000)}
 """`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION_BASE,
-        responseMimeType: 'application/json',
-        thinkingConfig: {
-          thinkingLevel: ThinkingLevel.LOW,
-        },
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            resumen: {
-              type: Type.STRING,
-              description: 'Resumen breve y objetivo del documento analizado.',
-            },
-            risks: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  lvl: { type: Type.STRING, description: 'alto, medio o bajo' },
-                  t: { type: Type.STRING, description: 'Título de la observación o riesgo' },
-                  d: { type: Type.STRING, description: 'Fundamentación jurídica paraguaya' },
-                  art: { type: Type.STRING, description: 'Artículo o normativa aplicable' },
+    const runAnalyze = () =>
+      ai.models.generateContent({
+        model: profile.model,
+        contents: prompt,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION_BASE,
+          responseMimeType: 'application/json',
+          thinkingConfig: {
+            thinkingLevel: profile.thinkingLevel || ThinkingLevel.LOW,
+          },
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              resumen: {
+                type: Type.STRING,
+                description: 'Resumen breve y objetivo del documento analizado.',
+              },
+              risks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    lvl: { type: Type.STRING, description: 'alto, medio o bajo' },
+                    t: { type: Type.STRING, description: 'Título de la observación o riesgo' },
+                    d: { type: Type.STRING, description: 'Fundamentación jurídica paraguaya' },
+                    art: { type: Type.STRING, description: 'Artículo o normativa aplicable' },
+                  },
                 },
               },
-            },
-            dates: {
-              type: Type.ARRAY,
-              items: {
+              dates: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    label: { type: Type.STRING },
+                    value: { type: Type.STRING },
+                    desc: { type: Type.STRING },
+                  },
+                },
+              },
+              vigencia: {
                 type: Type.OBJECT,
                 properties: {
                   label: { type: Type.STRING },
@@ -387,35 +1159,41 @@ ${documentText.slice(0, 14000)}
                   desc: { type: Type.STRING },
                 },
               },
-            },
-            vigencia: {
-              type: Type.OBJECT,
-              properties: {
-                label: { type: Type.STRING },
-                value: { type: Type.STRING },
-                desc: { type: Type.STRING },
+              suggestedQuestions: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
               },
-            },
-            suggestedQuestions: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
             },
           },
         },
-      },
-    });
+      });
+
+    let response;
+    try {
+      response = await runAnalyze();
+    } catch (firstErr) {
+      if (isTransientUpstreamError(firstErr)) {
+        await new Promise((r) => setTimeout(r, 600));
+        response = await runAnalyze();
+      } else {
+        throw firstErr;
+      }
+    }
 
     const parsed = JSON.parse((response.text || '{}').trim());
     return res.json(parsed);
   } catch (err: unknown) {
     console.error('Document analysis error:', err);
-    const message = err instanceof Error ? err.message : 'Error analizando el documento.';
-    return res.status(500).json({ error: message, code: 'UPSTREAM_ERROR' });
+    const statusCode = isTransientUpstreamError(err) ? 503 : 500;
+    return res.status(statusCode).json({
+      error: formatFriendlyUpstreamError(err),
+      code: isTransientUpstreamError(err) ? 'UPSTREAM_UNAVAILABLE' : 'UPSTREAM_ERROR',
+    });
   }
 });
 
 // --- API: Draft Legal Document Endpoint ---
-app.post('/api/draft-document', async (req: Request, res: Response) => {
+app.post('/api/draft-document', aiRateLimiter, async (req: Request, res: Response) => {
   try {
     const { docType, materia = 'Laboral', fields = {} } = req.body || {};
     if (!docType || typeof docType !== 'string') {
@@ -429,6 +1207,7 @@ app.post('/api/draft-document', async (req: Request, res: Response) => {
       });
     }
 
+    const profile = MODEL_MODE_PROFILES.RedactorForense;
     const serializedFields = JSON.stringify(fields, null, 2).slice(0, 6000);
     const prompt = `Redacta un borrador formal en español forense de la República del Paraguay para el tipo de escrito: "${docType}" (Materia: ${materia}).
 Datos proporcionados por el abogado:
@@ -439,25 +1218,41 @@ Reglas obligatorias:
 2. Donde falte un dato obligatorio, coloca exactamente el marcador [COMPLETAR: descripción del dato].
 3. Usa la estructura procesal o contractual paraguaya vigente (Encabezado, Objeto, Hechos/Antecedentes, Derecho con artículos vigentes aplicables, Petitorio/Cláusulas).`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION_BASE,
-        thinkingConfig: {
-          thinkingLevel: ThinkingLevel.LOW,
+    const runDraft = () =>
+      ai.models.generateContent({
+        model: profile.model,
+        contents: prompt,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION_BASE,
+          thinkingConfig: {
+            thinkingLevel: profile.thinkingLevel || ThinkingLevel.LOW,
+          },
         },
-      },
-    });
+      });
+
+    let response;
+    try {
+      response = await runDraft();
+    } catch (firstErr) {
+      if (isTransientUpstreamError(firstErr)) {
+        await new Promise((r) => setTimeout(r, 600));
+        response = await runDraft();
+      } else {
+        throw firstErr;
+      }
+    }
 
     return res.json({
       draftText: (response.text || '').trim(),
-      modelUsed: 'gemini-4-hydrogen',
+      modelUsed: profile.model,
     });
   } catch (err: unknown) {
     console.error('Draft document error:', err);
-    const message = err instanceof Error ? err.message : 'Error generando el borrador jurídico.';
-    return res.status(500).json({ error: message, code: 'UPSTREAM_ERROR' });
+    const statusCode = isTransientUpstreamError(err) ? 503 : 500;
+    return res.status(statusCode).json({
+      error: formatFriendlyUpstreamError(err),
+      code: isTransientUpstreamError(err) ? 'UPSTREAM_UNAVAILABLE' : 'UPSTREAM_ERROR',
+    });
   }
 });
 

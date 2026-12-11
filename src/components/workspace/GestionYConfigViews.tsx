@@ -4,10 +4,12 @@ import {
   Briefcase,
   Building2,
   CheckCircle2,
+  Download,
   Plus,
   RefreshCw,
   ShieldCheck,
   Trash2,
+  Upload,
   Users,
   Workflow,
 } from 'lucide-react';
@@ -24,6 +26,7 @@ import {
   type ModuleCategory,
 } from '../../data/institutionalContent';
 import { WorkspaceVisualHeader } from './WorkspaceVisualHeader';
+import { persistenceService } from '../../services/persistence';
 import type {
   AutomationRule,
   CaseRecord,
@@ -161,10 +164,10 @@ export const ExpedientesView: React.FC<ExpedientesViewProps> = ({
               key={t.id}
               type="button"
               onClick={() => setSubTab(t.id as typeof subTab)}
-              className={`px-4 py-2.5 rounded-lg text-xs font-semibold border transition inline-flex items-center gap-2 cursor-pointer ${
+              className={`px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold border transition inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
                 active
-                  ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] border-[#0A1F3D] dark:border-white'
-                  : 'bg-white dark:bg-[#111318] border-[#E4E7EC] dark:border-[#292D33] text-[#475467] dark:text-[#C0C5CC] hover:text-[#111318] dark:hover:text-white'
+                  ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] border-[#0B1020] dark:border-[#D6B25E]'
+                  : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)] hover:border-[var(--border-2)]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -176,36 +179,38 @@ export const ExpedientesView: React.FC<ExpedientesViewProps> = ({
 
       {/* EXPEDIENTES */}
       {subTab === 'expedientes' && (
-        <div className="grid lg:grid-cols-[0.9fr_1.3fr] gap-5">
+        <div className="grid lg:grid-cols-[0.9fr_1.3fr] gap-5 items-start">
           <form
             onSubmit={handleAddExpediente}
-            className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 space-y-3"
+            className="lex-card rounded-[24px] p-5 sm:p-6 space-y-3.5"
           >
-            <h3 className="font-serif-display text-xl font-semibold">Nuevo Expediente</h3>
+            <h3 className="font-serif-display text-xl font-semibold text-[var(--text)]">
+              Nuevo Expediente
+            </h3>
             <input
               value={newExp.expediente}
               onChange={(e) => setNewExp({ ...newExp, expediente: e.target.value })}
               placeholder="N° de expediente (ej: EXP-2026-412)"
-              className="w-full h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+              className="w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
             />
             <input
               required
               value={newExp.caratula}
               onChange={(e) => setNewExp({ ...newExp, caratula: e.target.value })}
               placeholder="Carátula de la causa *"
-              className="w-full h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+              className="w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               <input
                 value={newExp.juzgado}
                 onChange={(e) => setNewExp({ ...newExp, juzgado: e.target.value })}
                 placeholder="Juzgado y Turno"
-                className="h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+                className="h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
               />
               <select
                 value={newExp.fuero}
                 onChange={(e) => setNewExp({ ...newExp, fuero: e.target.value })}
-                className="h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none cursor-pointer"
+                className="h-11 px-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs text-[var(--text)] outline-none cursor-pointer"
               >
                 {MATERIAS.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -219,101 +224,111 @@ export const ExpedientesView: React.FC<ExpedientesViewProps> = ({
               value={newExp.notasMemoria}
               onChange={(e) => setNewExp({ ...newExp, notasMemoria: e.target.value })}
               placeholder="Memoria jurídica del expediente (hechos clave, plazos, estrategia)..."
-              className="w-full p-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+              className="w-full p-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
             />
             <button
               type="submit"
-              className="w-full h-10 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90 transition"
+              className="w-full h-11 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90 transition"
             >
               <Plus className="w-4 h-4" />
               <span>Registrar Expediente</span>
             </button>
           </form>
 
-          <div className="space-y-3">
-            {expedientes.map((exp) => (
-              <div
-                key={exp.id}
-                className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 space-y-2.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 flex-wrap text-xs text-[#667085] dark:text-[#949CA6]">
-                    <span className="font-mono-tech font-semibold text-[#0A1F3D] dark:text-white">
-                      {exp.expediente}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{exp.fuero}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{exp.estado}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onSaveExpedientes(expedientes.filter((x) => x.id !== exp.id))}
-                    aria-label="Eliminar expediente"
-                    className="text-[#667085] dark:text-[#949CA6] hover:text-red-500 p-1 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div>
-                  <h4 className="font-serif-display text-lg font-semibold">{exp.caratula}</h4>
-                  <p className="text-xs text-[#667085] dark:text-[#949CA6]">{exp.juzgado}</p>
-                  <p className="text-xs sm:text-sm text-[#475467] dark:text-[#C0C5CC] mt-2 leading-relaxed">
-                    {exp.notasMemoria}
-                  </p>
-                </div>
-
-                <div className="pt-3 border-t border-[#E4E7EC] dark:border-[#292D33] flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenCaseInChat(exp)}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold cursor-pointer"
-                  >
-                    Consultar en Chat con memoria →
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenCaseInRedactor(exp)}
-                    className="px-3.5 py-1.5 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] text-xs font-medium hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC] cursor-pointer"
-                  >
-                    Redactar escrito
-                  </button>
-                </div>
+          <div className="space-y-3.5">
+            {expedientes.length === 0 ? (
+              <div className="lex-card rounded-[24px] p-8 text-center text-sm text-[var(--text-2)]">
+                Aún no hay expedientes cargados. Registra una causa desde el formulario lateral para vincularla con LEXIA AI.
               </div>
-            ))}
+            ) : (
+              expedientes.map((exp) => (
+                <div
+                  key={exp.id}
+                  className="lex-card lex-card-hover rounded-[24px] p-5 sm:p-6 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--text-3)]">
+                      <span className="font-mono-tech tabular-nums font-semibold lex-gold-text">
+                        {exp.expediente}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{exp.fuero}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-[var(--text-2)] font-medium">{exp.estado}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onSaveExpedientes(expedientes.filter((x) => x.id !== exp.id))}
+                      aria-label="Eliminar expediente"
+                      className="text-[var(--text-3)] hover:text-red-500 p-2 rounded-lg cursor-pointer transition"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div>
+                    <h4 className="font-serif-display text-lg font-semibold text-[var(--text)]">
+                      {exp.caratula}
+                    </h4>
+                    <p className="text-xs text-[var(--text-3)] mt-0.5">{exp.juzgado}</p>
+                    <p className="text-xs sm:text-sm text-[var(--text-2)] mt-2.5 leading-relaxed">
+                      {exp.notasMemoria}
+                    </p>
+                  </div>
+
+                  <div className="pt-3 border-t border-[var(--border)] flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenCaseInChat(exp)}
+                      className="px-4 py-2 min-h-[40px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold hover:opacity-90 transition cursor-pointer"
+                    >
+                      Consultar en Chat con memoria →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCaseInRedactor(exp)}
+                      className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-medium text-[var(--text)] hover:border-[var(--border-2)] transition cursor-pointer"
+                    >
+                      Redactar escrito
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}
 
       {/* CLIENTES */}
       {subTab === 'clientes' && (
-        <div className="grid lg:grid-cols-[0.9fr_1.3fr] gap-5">
+        <div className="grid lg:grid-cols-[0.9fr_1.3fr] gap-5 items-start">
           <form
             onSubmit={handleAddClient}
-            className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 space-y-3"
+            className="lex-card rounded-[24px] p-5 sm:p-6 space-y-3.5"
           >
-            <h3 className="font-serif-display text-xl font-semibold">Nuevo Cliente / Parte</h3>
+            <h3 className="font-serif-display text-xl font-semibold text-[var(--text)]">
+              Nuevo Cliente / Parte
+            </h3>
             <input
               required
               value={newClient.nombre}
               onChange={(e) => setNewClient({ ...newClient, nombre: e.target.value })}
               placeholder="Nombre o Razón Social *"
-              className="w-full h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+              className="w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               <input
                 value={newClient.documento}
                 onChange={(e) => setNewClient({ ...newClient, documento: e.target.value })}
                 placeholder="CI o RUC"
-                className="h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+                className="h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
               />
               <select
                 value={newClient.tipo}
                 onChange={(e) =>
                   setNewClient({ ...newClient, tipo: e.target.value as ClientRecord['tipo'] })
                 }
-                className="h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none cursor-pointer"
+                className="h-11 px-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs text-[var(--text)] outline-none cursor-pointer"
               >
                 <option value="Persona Física">Persona Física</option>
                 <option value="Persona Jurídica">Persona Jurídica</option>
@@ -323,140 +338,158 @@ export const ExpedientesView: React.FC<ExpedientesViewProps> = ({
               value={newClient.telefono}
               onChange={(e) => setNewClient({ ...newClient, telefono: e.target.value })}
               placeholder="Teléfono / WhatsApp"
-              className="w-full h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+              className="w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
             />
             <input
               value={newClient.email}
               onChange={(e) => setNewClient({ ...newClient, email: e.target.value })}
               placeholder="Correo electrónico"
-              className="w-full h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+              className="w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
             />
             <button
               type="submit"
-              className="w-full h-10 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold cursor-pointer hover:opacity-90 transition"
+              className="w-full h-11 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold cursor-pointer hover:opacity-90 transition"
             >
               Guardar Cliente
             </button>
           </form>
 
-          <div className="grid sm:grid-cols-2 gap-3">
-            {clientes.map((cli) => (
-              <div
-                key={cli.id}
-                className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-4 flex flex-col justify-between gap-2"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-mono-tech text-[#667085] dark:text-[#949CA6]">
-                      {cli.tipo}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onSaveClientes(clientes.filter((x) => x.id !== cli.id))}
-                      aria-label="Eliminar cliente"
-                      className="text-[#667085] dark:text-[#949CA6] hover:text-red-500 p-1 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <h4 className="font-serif-display text-lg font-semibold mt-1">{cli.nombre}</h4>
-                  <div className="text-xs text-[#475467] dark:text-[#C0C5CC] mt-1.5 space-y-0.5 font-mono-tech">
-                    <div>Doc: {cli.documento}</div>
-                    <div>Tel: {cli.telefono}</div>
-                    <div className="truncate">Email: {cli.email}</div>
+          <div className="grid sm:grid-cols-2 gap-3.5">
+            {clientes.length === 0 ? (
+              <div className="sm:col-span-2 lex-card rounded-[24px] p-8 text-center text-sm text-[var(--text-2)]">
+                Sin clientes registrados aún. Agrega personas físicas o jurídicas en el formulario lateral.
+              </div>
+            ) : (
+              clientes.map((cli) => (
+                <div
+                  key={cli.id}
+                  className="lex-card lex-card-hover rounded-[24px] p-5 flex flex-col justify-between gap-2"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-mono-tech lex-gold-text font-medium">
+                        {cli.tipo}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onSaveClientes(clientes.filter((x) => x.id !== cli.id))}
+                        aria-label="Eliminar cliente"
+                        className="text-[var(--text-3)] hover:text-red-500 p-1.5 rounded-lg cursor-pointer transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <h4 className="font-serif-display text-lg font-semibold text-[var(--text)] mt-1">
+                      {cli.nombre}
+                    </h4>
+                    <div className="text-xs text-[var(--text-2)] mt-2 space-y-1 font-mono-tech tabular-nums">
+                      <div>Doc: {cli.documento}</div>
+                      <div>Tel: {cli.telefono}</div>
+                      <div className="truncate">Email: {cli.email}</div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       )}
 
       {/* TAREAS ESTUDIO JURIDICO */}
       {subTab === 'estudio' && (
-        <div className="grid lg:grid-cols-[0.9fr_1.3fr] gap-5">
+        <div className="grid lg:grid-cols-[0.9fr_1.3fr] gap-5 items-start">
           <form
             onSubmit={handleAddTask}
-            className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 space-y-3"
+            className="lex-card rounded-[24px] p-5 sm:p-6 space-y-3.5"
           >
-            <h3 className="font-serif-display text-xl font-semibold">Nueva Tarea del Estudio</h3>
+            <h3 className="font-serif-display text-xl font-semibold text-[var(--text)]">
+              Nueva Tarea del Estudio
+            </h3>
             <input
               required
               value={newTask.titulo}
               onChange={(e) => setNewTask({ ...newTask, titulo: e.target.value })}
               placeholder="Descripción de la diligencia *"
-              className="w-full h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+              className="w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
             />
             <input
               value={newTask.responsable}
               onChange={(e) => setNewTask({ ...newTask, responsable: e.target.value })}
               placeholder="Responsable asignado"
-              className="w-full h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+              className="w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               <input
                 value={newTask.expedienteRef}
                 onChange={(e) => setNewTask({ ...newTask, expedienteRef: e.target.value })}
                 placeholder="Expediente"
-                className="h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+                className="h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs text-[var(--text)] outline-none transition"
               />
               <input
                 type="date"
                 value={newTask.vencimiento}
                 onChange={(e) => setNewTask({ ...newTask, vencimiento: e.target.value })}
-                className="h-10 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs text-[#111318] dark:text-white outline-none"
+                className="h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs text-[var(--text)] outline-none"
               />
             </div>
             <button
               type="submit"
-              className="w-full h-10 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold cursor-pointer hover:opacity-90 transition"
+              className="w-full h-11 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold cursor-pointer hover:opacity-90 transition"
             >
               Asignar Tarea
             </button>
           </form>
 
-          <div className="space-y-2.5">
-            {tasks.map((task) => (
-              <div
-                key={task.id}
-                className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-4 flex items-center justify-between gap-3"
-              >
-                <label className="flex items-start gap-3 cursor-pointer flex-1 min-w-0">
-                  <input
-                    type="checkbox"
-                    checked={task.completada}
-                    onChange={() =>
-                      onSaveTasks(
-                        tasks.map((t) =>
-                          t.id === task.id ? { ...t, completada: !t.completada } : t
-                        )
-                      )
-                    }
-                    className="mt-1 w-4 h-4 rounded"
-                  />
-                  <div className="min-w-0">
-                    <div
-                      className={`text-sm font-medium ${
-                        task.completada ? 'line-through text-[#667085] dark:text-[#949CA6]' : ''
-                      }`}
-                    >
-                      {task.titulo}
-                    </div>
-                    <div className="text-xs text-[#667085] dark:text-[#949CA6] mt-0.5">
-                      {task.responsable} · {task.expedienteRef} · Vence: {task.vencimiento}
-                    </div>
-                  </div>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => onSaveTasks(tasks.filter((t) => t.id !== task.id))}
-                  aria-label="Eliminar tarea"
-                  className="text-[#667085] dark:text-[#949CA6] hover:text-red-500 p-1 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+          <div className="space-y-3">
+            {tasks.length === 0 ? (
+              <div className="lex-card rounded-[24px] p-8 text-center text-sm text-[var(--text-2)]">
+                No hay diligencias pendientes. Crea una nueva tarea en el formulario lateral.
               </div>
-            ))}
+            ) : (
+              tasks.map((task) => (
+                <div
+                  key={task.id}
+                  className="lex-card rounded-[24px] p-4 sm:p-5 flex items-center justify-between gap-3"
+                >
+                  <label className="flex items-start gap-3 cursor-pointer flex-1 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={task.completada}
+                      onChange={() =>
+                        onSaveTasks(
+                          tasks.map((t) =>
+                            t.id === task.id ? { ...t, completada: !t.completada } : t
+                          )
+                        )
+                      }
+                      className="mt-1 w-4 h-4 rounded accent-[#2F5FFF] dark:accent-[#D6B25E]"
+                    />
+                    <div className="min-w-0">
+                      <div
+                        className={`text-sm font-medium ${
+                          task.completada
+                            ? 'line-through text-[var(--text-3)]'
+                            : 'text-[var(--text)]'
+                        }`}
+                      >
+                        {task.titulo}
+                      </div>
+                      <div className="text-xs text-[var(--text-3)] mt-1 font-mono-tech tabular-nums">
+                        {task.responsable} · {task.expedienteRef} · Vence: {task.vencimiento}
+                      </div>
+                    </div>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => onSaveTasks(tasks.filter((t) => t.id !== task.id))}
+                    aria-label="Eliminar tarea"
+                    className="text-[var(--text-3)] hover:text-red-500 p-2 rounded-lg cursor-pointer transition"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}
@@ -518,10 +551,10 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
         <button
           type="button"
           onClick={() => setSubTab('plazos')}
-          className={`px-4 py-2.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+          className={`px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold border transition whitespace-nowrap shrink-0 cursor-pointer ${
             subTab === 'plazos'
-              ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] border-[#0A1F3D] dark:border-white'
-              : 'bg-white dark:bg-[#111318] border-[#E4E7EC] dark:border-[#292D33] text-[#475467] dark:text-[#C0C5CC]'
+              ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] border-[#0B1020] dark:border-[#D6B25E]'
+              : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)]'
           }`}
         >
           Calculadora Plazos Procesales 2026
@@ -529,10 +562,10 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
         <button
           type="button"
           onClick={() => setSubTab('liquidacion')}
-          className={`px-4 py-2.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+          className={`px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold border transition whitespace-nowrap shrink-0 cursor-pointer ${
             subTab === 'liquidacion'
-              ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] border-[#0A1F3D] dark:border-white'
-              : 'bg-white dark:bg-[#111318] border-[#E4E7EC] dark:border-[#292D33] text-[#475467] dark:text-[#C0C5CC]'
+              ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] border-[#0B1020] dark:border-[#D6B25E]'
+              : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)]'
           }`}
         >
           Calculadora Liquidación Laboral (Gs.)
@@ -542,25 +575,25 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
       {subTab === 'plazos' && (
         <div className="space-y-5">
           <CalculadoraPlazos2026 />
-          <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 sm:p-6">
-            <h4 className="font-serif-display text-xl font-semibold mb-4">
+          <div className="lex-card rounded-[24px] p-5 sm:p-6">
+            <h4 className="font-serif-display text-xl font-semibold text-[var(--text)] mb-4">
               Reglas Procesales de Cómputo de Plazos (Arts. 148, 149 y 150 CPC Paraguayo)
             </h4>
-            <div className="grid md:grid-cols-3 gap-4 text-xs sm:text-sm text-[#475467] dark:text-[#C0C5CC] leading-relaxed">
-              <div className="p-4 rounded-xl bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33]">
-                <strong className="block text-[#111318] dark:text-white mb-1">
+            <div className="grid md:grid-cols-3 gap-4 text-xs sm:text-sm text-[var(--text-2)] leading-relaxed">
+              <div className="p-4 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)]">
+                <strong className="block text-[var(--text)] mb-1">
                   Art. 148 CPC · Inicio
                 </strong>
                 Los plazos corren desde el día siguiente hábil al de la notificación respectiva.
               </div>
-              <div className="p-4 rounded-xl bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33]">
-                <strong className="block text-[#111318] dark:text-white mb-1">
+              <div className="p-4 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)]">
+                <strong className="block text-[var(--text)] mb-1">
                   Art. 149 CPC · Prórroga
                 </strong>
                 Si el último día fuere inhábil o feriado judicial, el vencimiento se prorroga al primer día hábil siguiente.
               </div>
-              <div className="p-4 rounded-xl bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33]">
-                <strong className="block text-[#111318] dark:text-white mb-1">
+              <div className="p-4 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)]">
+                <strong className="block text-[var(--text)] mb-1">
                   Art. 150 CPC · Días Hábiles
                 </strong>
                 En plazos fijados por días se computan únicamente días hábiles judiciales salvo disposición contraria.
@@ -571,32 +604,32 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
       )}
 
       {subTab === 'liquidacion' && (
-        <div className="grid lg:grid-cols-[0.95fr_1.05fr] gap-5">
-          <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 sm:p-6 space-y-4">
+        <div className="grid lg:grid-cols-[0.95fr_1.05fr] gap-5 items-stretch">
+          <div className="lex-card rounded-[28px] p-6 space-y-4">
             <div>
-              <h3 className="font-serif-display text-2xl font-semibold">
+              <h3 className="font-serif-display text-2xl font-semibold text-[var(--text)]">
                 Liquidación Laboral Referencial · Paraguay
               </h3>
-              <p className="text-xs text-[#475467] dark:text-[#C0C5CC] mt-1">
+              <p className="text-xs text-[var(--text-2)] mt-1">
                 Cálculo orientativo en Guaraníes conforme Código del Trabajo (Arts. 87, 91, 221 y 243).
               </p>
             </div>
 
             <label className="block">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-[#667085] dark:text-[#949CA6]">
+              <span className="text-xs font-medium text-[var(--text-3)]">
                 Última remuneración mensual (Gs.)
               </span>
               <input
                 type="number"
                 value={calcData.salario}
                 onChange={(e) => setCalcData({ ...calcData, salario: Number(e.target.value) })}
-                className="mt-1 w-full h-11 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-sm text-[#111318] dark:text-white font-mono-tech outline-none"
+                className="mt-1.5 w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-sm text-[var(--text)] font-mono-tech tabular-nums outline-none"
               />
             </label>
 
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-[#667085] dark:text-[#949CA6]">
+                <span className="text-xs font-medium text-[var(--text-3)]">
                   Años completos
                 </span>
                 <input
@@ -606,11 +639,11 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
                   onChange={(e) =>
                     setCalcData({ ...calcData, anos: Math.max(0, Number(e.target.value)) })
                   }
-                  className="mt-1 w-full h-11 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-sm text-[#111318] dark:text-white outline-none"
+                  className="mt-1.5 w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-sm text-[var(--text)] font-mono-tech tabular-nums outline-none"
                 />
               </label>
               <label className="block">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-[#667085] dark:text-[#949CA6]">
+                <span className="text-xs font-medium text-[var(--text-3)]">
                   Meses adicionales
                 </span>
                 <input
@@ -624,7 +657,7 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
                       meses: Math.min(11, Math.max(0, Number(e.target.value))),
                     })
                   }
-                  className="mt-1 w-full h-11 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-sm text-[#111318] dark:text-white outline-none"
+                  className="mt-1.5 w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-sm text-[var(--text)] font-mono-tech tabular-nums outline-none"
                 />
               </label>
             </div>
@@ -635,10 +668,10 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
                   key={c}
                   type="button"
                   onClick={() => setCalcData({ ...calcData, causa: c })}
-                  className={`flex-1 h-10 rounded-lg border text-xs font-semibold cursor-pointer ${
+                  className={`flex-1 h-11 rounded-xl border text-xs font-semibold cursor-pointer transition ${
                     calcData.causa === c
-                      ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] border-[#0A1F3D] dark:border-white'
-                      : 'bg-[#F6F7F9] dark:bg-[#181B22] border-[#E4E7EC] dark:border-[#292D33] text-[#475467] dark:text-[#C0C5CC]'
+                      ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] border-[#0B1020] dark:border-[#D6B25E]'
+                      : 'bg-[var(--surface-2)] border-[var(--border)] text-[var(--text-2)]'
                   }`}
                 >
                   {c === 'sin' ? 'Despido sin causa' : 'Con causa justificada'}
@@ -646,20 +679,20 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
               ))}
             </div>
 
-            <label className="flex items-center gap-2 text-xs cursor-pointer">
+            <label className="flex items-center gap-2.5 text-xs text-[var(--text-2)] cursor-pointer pt-1">
               <input
                 type="checkbox"
                 checked={calcData.preavisoPagado}
                 onChange={(e) => setCalcData({ ...calcData, preavisoPagado: e.target.checked })}
-                className="w-4 h-4 rounded"
+                className="w-4 h-4 rounded accent-[#2F5FFF] dark:accent-[#D6B25E]"
               />
               <span>Preaviso ya otorgado o abonado</span>
             </label>
           </div>
 
-          <div className="bg-[#0A1F3D] text-white rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4 border border-[#0A1F3D] dark:border-[#292D33]">
+          <div className="bg-[#0B1020] text-[#F8FAFC] rounded-[28px] p-6 flex flex-col justify-between gap-4 border border-white/10 shadow-[var(--shadow-lg)]">
             <div className="space-y-3">
-              <h4 className="font-serif-display text-xl font-semibold">
+              <h4 className="font-serif-display text-xl font-semibold text-white">
                 Desglose estimado en Guaraníes
               </h4>
               {[
@@ -674,21 +707,21 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
               ].map((row) => (
                 <div
                   key={row.label}
-                  className="flex items-center justify-between p-3 rounded-lg bg-white/5 border border-white/10"
+                  className="flex items-center justify-between p-3.5 rounded-2xl bg-white/[0.04] border border-white/10"
                 >
                   <div>
-                    <div className="text-xs font-medium">{row.label}</div>
-                    <div className="text-[11px] font-mono-tech text-[#C0C5CC]">{row.ref}</div>
+                    <div className="text-xs font-medium text-white">{row.label}</div>
+                    <div className="text-[11px] font-mono-tech text-[#94A3B8]">{row.ref}</div>
                   </div>
-                  <div className="font-mono-tech tabular-nums font-bold text-sm">
+                  <div className="font-mono-tech tabular-nums font-bold text-sm text-[#E7C878]">
                     {formatGs(row.val)}
                   </div>
                 </div>
               ))}
 
-              <div className="flex items-center justify-between p-4 rounded-lg bg-white text-[#0A1F3D]">
-                <div className="font-bold text-sm">Total referencial</div>
-                <div className="font-mono-tech tabular-nums font-bold text-base">
+              <div className="flex items-center justify-between p-4 rounded-2xl bg-[#111827] border border-[#D6B25E]/35">
+                <div className="font-semibold text-sm text-white">Total referencial</div>
+                <div className="font-mono-tech tabular-nums font-bold text-base text-[#E7C878]">
                   {formatGs(calcResults.total)}
                 </div>
               </div>
@@ -702,7 +735,7 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
                   `Antigüedad de ${calcData.anos} años y ${calcData.meses} meses con última remuneración de ${formatGs(calcData.salario)}. Liquidación referencial estimada en ${formatGs(calcResults.total)} conforme Arts. 87, 91, 221 y 243 del Código del Trabajo.`
                 )
               }
-              className="w-full h-11 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold cursor-pointer transition"
+              className="w-full h-11 rounded-xl bg-[#D6B25E] hover:bg-[#E7C878] text-[#05070F] text-xs font-semibold cursor-pointer transition"
             >
               Aplicar liquidación al Redactor Jurídico →
             </button>
@@ -738,10 +771,10 @@ export const AutomatizacionesView: React.FC<AutomatizacionesViewProps> = ({
         onBackToHome={onBackToHome}
       />
 
-      <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 sm:p-6 space-y-4">
-        <div className="flex items-center gap-2.5 border-b border-[#E4E7EC] dark:border-[#292D33] pb-4">
-          <Workflow className="w-5 h-5 text-[#0A1F3D] dark:text-[#C0C5CC]" />
-          <h2 className="font-serif-display text-2xl font-semibold">
+      <div className="lex-card rounded-[28px] p-5 sm:p-6 space-y-5">
+        <div className="flex items-center gap-2.5 border-b border-[var(--border)] pb-4">
+          <Workflow className="w-5 h-5 lex-gold-text" />
+          <h2 className="font-serif-display text-2xl font-semibold text-[var(--text)]">
             Reglas de automatización configuradas
           </h2>
         </div>
@@ -750,11 +783,11 @@ export const AutomatizacionesView: React.FC<AutomatizacionesViewProps> = ({
           {rules.map((rule) => (
             <div
               key={rule.id}
-              className="p-4 rounded-xl bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] flex flex-col justify-between gap-3"
+              className="p-5 rounded-[22px] bg-[var(--surface-2)] border border-[var(--border)] flex flex-col justify-between gap-3.5"
             >
               <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="text-[11px] font-mono-tech text-[#667085] dark:text-[#949CA6]">
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <span className="text-xs font-mono-tech lex-gold-text">
                     {rule.alcance}
                   </span>
                   <input
@@ -762,21 +795,21 @@ export const AutomatizacionesView: React.FC<AutomatizacionesViewProps> = ({
                     checked={rule.activa}
                     onChange={() => onToggleRule(rule.id)}
                     aria-label={rule.nombre}
-                    className="w-4 h-4 rounded cursor-pointer"
+                    className="w-4 h-4 rounded cursor-pointer accent-[#2F5FFF] dark:accent-[#D6B25E]"
                   />
                 </div>
-                <h3 className="font-semibold text-sm">{rule.nombre}</h3>
-                <p className="text-xs text-[#475467] dark:text-[#C0C5CC] mt-1.5 leading-relaxed">
+                <h3 className="font-semibold text-sm text-[var(--text)]">{rule.nombre}</h3>
+                <p className="text-xs text-[var(--text-2)] mt-1.5 leading-relaxed">
                   {rule.descripcion}
                 </p>
               </div>
-              <div className="text-xs font-medium pt-2 border-t border-[#E4E7EC] dark:border-[#292D33]">
+              <div className="text-xs font-medium pt-3 border-t border-[var(--border)] text-[var(--text-3)]">
                 Estado:{' '}
                 <span
                   className={
                     rule.activa
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-[#667085] dark:text-[#949CA6]'
+                      ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                      : 'text-[var(--text-3)]'
                   }
                 >
                   {rule.activa ? 'Activa en este navegador' : 'Pausada'}
@@ -810,7 +843,9 @@ export const ModulosDirectoryView: React.FC<ModulosDirectoryViewProps> = ({
     'Todos',
     'IA y Conocimiento',
     'Documentos y Redacción',
-    'Gestión y Seguridad',
+    'Gestión Jurídica',
+    'Automatización',
+    'Seguridad e Infraestructura',
   ];
 
   const filtered =
@@ -820,23 +855,23 @@ export const ModulosDirectoryView: React.FC<ModulosDirectoryViewProps> = ({
     <div className="space-y-6">
       <WorkspaceVisualHeader
         eyebrow="Arquitectura Modular · 15 Componentes"
-        title="Los 15 Módulos Integrados de LexIAParaguay"
+        title="Los 15 Módulos Integrados de LEXPY"
         description="Cada módulo responde a una fase concreta del ejercicio jurídico paraguayo y opera integrado dentro de esta plataforma."
         image={ARCHITECTURAL_MEDIA.palacioJusticia}
         imageAlt="Palacio de Justicia de Paraguay y arquitectura modular"
         onBackToHome={onBackToHome}
       />
 
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-2">
         {categories.map((c) => (
           <button
             key={c}
             type="button"
             onClick={() => setCat(c)}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+            className={`px-4 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold border cursor-pointer transition whitespace-nowrap shrink-0 ${
               cat === c
-                ? 'bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] border-[#0A1F3D] dark:border-white'
-                : 'bg-white dark:bg-[#111318] border-[#E4E7EC] dark:border-[#292D33] text-[#475467] dark:text-[#C0C5CC]'
+                ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] border-[#0B1020] dark:border-[#D6B25E]'
+                : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)]'
             }`}
           >
             {c}
@@ -850,10 +885,10 @@ export const ModulosDirectoryView: React.FC<ModulosDirectoryViewProps> = ({
           return (
             <article
               key={mod.number}
-              className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] overflow-hidden flex flex-col justify-between transition hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC]"
+              className="lex-card lex-card-hover rounded-[28px] overflow-hidden flex flex-col justify-between"
             >
               {showPhoto && (
-                <div className="relative h-36 bg-[#0A1F3D] overflow-hidden">
+                <div className="relative h-40 bg-[#0B1020] overflow-hidden">
                   <img
                     src={mod.image}
                     alt={mod.title}
@@ -865,31 +900,33 @@ export const ModulosDirectoryView: React.FC<ModulosDirectoryViewProps> = ({
                   />
                   <div
                     aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-t from-[#0A1F3D]/80 via-[#0A1F3D]/25 to-transparent"
+                    className="absolute inset-0 bg-gradient-to-t from-[#05070F]/85 via-[#05070F]/30 to-transparent"
                   />
+                  <div className="absolute bottom-3 left-5 right-5 flex items-center justify-between text-xs text-white/90">
+                    <span className="font-mono-tech tabular-nums text-[#E7C878]">
+                      {mod.number} · {mod.category}
+                    </span>
+                    <span className="font-medium text-white/80">{mod.operationalBadge}</span>
+                  </div>
                 </div>
               )}
 
-              <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-4">
+              <div className="p-6 flex-1 flex flex-col justify-between gap-4">
                 <div>
-                  <div className="flex items-center justify-between text-xs text-[#667085] dark:text-[#949CA6] mb-2">
-                    <span className="font-mono-tech tabular-nums">
-                      {mod.number} · {mod.category}
-                    </span>
-                    <span
-                      className={`font-medium ${
-                        mod.operationalBadge === 'Operativo'
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-amber-700 dark:text-amber-400'
-                      }`}
-                    >
-                      {mod.operationalBadge}
-                    </span>
-                  </div>
-                  <h3 className="font-serif-display text-xl font-semibold text-[#111318] dark:text-white leading-snug">
+                  {!showPhoto && (
+                    <div className="flex items-center justify-between text-xs text-[var(--text-3)] mb-2">
+                      <span className="font-mono-tech tabular-nums lex-gold-text">
+                        {mod.number} · {mod.category}
+                      </span>
+                      <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                        {mod.operationalBadge}
+                      </span>
+                    </div>
+                  )}
+                  <h3 className="font-serif-display text-xl font-semibold text-[var(--text)] leading-snug">
                     {mod.title}
                   </h3>
-                  <p className="text-xs sm:text-sm text-[#475467] dark:text-[#C0C5CC] mt-2 leading-relaxed">
+                  <p className="text-xs sm:text-sm text-[var(--text-2)] mt-2 leading-relaxed">
                     {mod.description}
                   </p>
                 </div>
@@ -897,7 +934,7 @@ export const ModulosDirectoryView: React.FC<ModulosDirectoryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateSection(mod.workspaceTarget)}
-                  className="w-full py-2.5 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90 transition"
+                  className="w-full py-2.5 min-h-[42px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90 transition"
                 >
                   <span>Abrir módulo</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -935,6 +972,40 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
   const [loadingPanel, setLoadingPanel] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
 
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+
+  const handleExportBackup = () => {
+    const snapshot = persistenceService.exportWorkspaceSnapshot();
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `lexiaparaguay_respaldo_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupNotice('Respaldo JSON del espacio de trabajo descargado.');
+  };
+
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const ok = persistenceService.importWorkspaceSnapshot(parsed);
+      setBackupNotice(
+        ok
+          ? 'Respaldo restaurado correctamente. Recargando estado...'
+          : 'El archivo no coincide con el formato de respaldo LexIAParaguay.'
+      );
+      if (ok) {
+        setTimeout(() => window.location.reload(), 700);
+      }
+    } catch {
+      setBackupNotice('No se pudo leer el archivo JSON seleccionado.');
+    }
+  };
+
   const loadPanelStatus = async () => {
     setLoadingPanel(true);
     setPanelError(null);
@@ -971,55 +1042,55 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
 
       <div className="grid lg:grid-cols-2 gap-5">
         {/* Perfil de Sesión y Preferencias */}
-        <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 sm:p-6 space-y-4">
+        <div className="lex-card rounded-[28px] p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2.5">
-            <ShieldCheck className="w-5 h-5 text-[#0A1F3D] dark:text-[#C0C5CC]" />
+            <ShieldCheck className="w-5 h-5 lex-gold-text" />
             <div>
-              <p className="text-[11px] font-mono-tech uppercase tracking-wider text-[#667085] dark:text-[#949CA6]">
+              <p className="text-xs font-mono-tech lex-gold-text">
                 Perfil, Apariencia y PWA
               </p>
-              <h2 className="font-serif-display text-2xl font-semibold">
+              <h2 className="font-serif-display text-2xl font-semibold text-[var(--text)]">
                 Sesión de Espacio de Trabajo
               </h2>
             </div>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] text-xs space-y-1.5">
+          <div className="p-4 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] text-xs space-y-1.5">
             {currentUser ? (
               <>
-                <div className="font-semibold text-sm">{currentUser.nombre}</div>
-                <div className="text-[#475467] dark:text-[#C0C5CC]">Rol: {currentUser.rol}</div>
-                <div className="text-[#475467] dark:text-[#C0C5CC] font-mono-tech">
+                <div className="font-semibold text-sm text-[var(--text)]">{currentUser.nombre}</div>
+                <div className="text-[var(--text-2)]">Rol: {currentUser.rol}</div>
+                <div className="text-[var(--text-2)] font-mono-tech tabular-nums">
                   Matrícula: {currentUser.matricula}
                 </div>
-                <div className="text-[#475467] dark:text-[#C0C5CC]">Correo: {currentUser.email}</div>
-                <div className="pt-2 flex flex-wrap gap-2">
+                <div className="text-[var(--text-2)]">Correo: {currentUser.email}</div>
+                <div className="pt-2.5 flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={onOpenAuthModal}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] font-semibold cursor-pointer"
+                    className="px-4 py-2 min-h-[40px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] font-semibold cursor-pointer hover:opacity-90 transition"
                   >
                     Editar perfil local
                   </button>
                   <button
                     type="button"
                     onClick={onLogout}
-                    className="px-3.5 py-1.5 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] text-[#475467] dark:text-[#C0C5CC] hover:text-red-500 cursor-pointer"
+                    className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-2)] hover:text-red-500 cursor-pointer transition"
                   >
                     Cerrar sesión local
                   </button>
                 </div>
               </>
             ) : (
-              <div className="space-y-2">
-                <p className="text-[#475467] dark:text-[#C0C5CC] leading-relaxed">
+              <div className="space-y-2.5">
+                <p className="text-[var(--text-2)] leading-relaxed">
                   No hay un perfil profesional activo guardado en este navegador. Puedes operar de
                   forma directa o configurar tu perfil local para tus escritos.
                 </p>
                 <button
                   type="button"
                   onClick={onOpenAuthModal}
-                  className="px-4 py-2 rounded-lg bg-[#0A1F3D] dark:bg-white text-white dark:text-[#111318] font-semibold cursor-pointer"
+                  className="px-4 py-2 min-h-[40px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] font-semibold cursor-pointer hover:opacity-90 transition"
                 >
                   Configurar perfil local →
                 </button>
@@ -1027,11 +1098,40 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E4E7EC] dark:border-[#292D33]">
+          <div className="pt-3 border-t border-[var(--border)] space-y-2.5">
+            <div className="text-xs font-mono-tech text-[var(--text-3)]">
+              Portabilidad de Expedientes y Conversaciones
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportBackup}
+                className="px-4 py-2 min-h-[40px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Exportar respaldo JSON</span>
+              </button>
+              <label className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-semibold text-[var(--text)] inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-2)] transition">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Restaurar respaldo</span>
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportBackup}
+                  className="hidden"
+                />
+              </label>
+            </div>
+            {backupNotice && (
+              <p className="text-xs text-[var(--text-2)]">{backupNotice}</p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--border)]">
             <button
               type="button"
               onClick={onToggleTheme}
-              className="px-4 py-2 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-semibold text-[var(--text)] hover:border-[var(--border-2)] cursor-pointer transition"
             >
               Tema actual: {theme === 'dark' ? 'Modo Oscuro' : 'Modo Claro'} (Cambiar)
             </button>
@@ -1040,13 +1140,13 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
         </div>
 
         {/* Estado Real de Integraciones (/api/panel) */}
-        <div className="bg-white dark:bg-[#111318] rounded-xl border border-[#E4E7EC] dark:border-[#292D33] p-5 sm:p-6 space-y-4">
+        <div className="lex-card rounded-[28px] p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-[11px] font-mono-tech uppercase tracking-wider text-[#667085] dark:text-[#949CA6]">
-                Diagnóstico Real del Servidor (/api/panel)
+              <p className="text-xs font-mono-tech lex-gold-text">
+                Diagnóstico del Servidor (/api/panel)
               </p>
-              <h2 className="font-serif-display text-2xl font-semibold">
+              <h2 className="font-serif-display text-2xl font-semibold text-[var(--text)]">
                 Integraciones y Variables de Entorno
               </h2>
             </div>
@@ -1054,7 +1154,7 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
               type="button"
               onClick={() => void loadPanelStatus()}
               disabled={loadingPanel}
-              className="p-2 rounded-lg border border-[#E4E7EC] dark:border-[#292D33] bg-[#F6F7F9] dark:bg-[#181B22] hover:border-[#0A1F3D] dark:hover:border-[#C0C5CC] cursor-pointer"
+              className="p-2.5 min-w-[42px] min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--border-2)] cursor-pointer transition inline-flex items-center justify-center"
               aria-label="Actualizar diagnóstico"
             >
               <RefreshCw className={`w-4 h-4 ${loadingPanel ? 'animate-spin' : ''}`} />
@@ -1062,44 +1162,47 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
           </div>
 
           {panelError && (
-            <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-xs text-amber-900 dark:text-amber-100">
+            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300/60 text-xs text-amber-900 dark:text-amber-100">
               {panelError}
             </div>
           )}
 
           {panelData && (
             <div className="space-y-3">
-              <div className="p-3 rounded-lg bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] text-xs flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium">
-                  Modo de comunicación:{' '}
-                  <span className="font-mono-tech font-semibold">
-                    {INTEGRATION_CONFIG.API_URL
-                      ? INTEGRATION_CONFIG.API_URL
-                      : 'Rutas relativas (/api/* -> Express)'}
+              <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] text-xs flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-[var(--text)]">
+                  Persistencia activa:{' '}
+                  <span className="font-mono-tech font-semibold lex-gold-text">
+                    {panelData.persistenceMode || 'localStorage-fallback'}
                   </span>
                 </span>
-                {panelData.backendMode && (
-                  <span className="font-mono-tech text-[11px] px-2 py-0.5 rounded bg-white dark:bg-[#111318] border border-[#E4E7EC] dark:border-[#292D33]">
-                    {panelData.backendMode}
-                  </span>
-                )}
+                <span className="font-mono-tech text-[11px] text-[var(--text-3)]">
+                  {panelData.streamingEnabled ? 'SSE Streaming' : 'JSON'} ·{' '}
+                  {panelData.rateLimitActive ? 'Rate-Limit' : 'Sin límite'}
+                </span>
               </div>
 
               <div className="grid sm:grid-cols-2 gap-2.5">
                 {Object.entries(panelData.integrations).map(([key, info]) => (
                   <div
                     key={key}
-                    className="p-3 rounded-lg bg-[#F6F7F9] dark:bg-[#181B22] border border-[#E4E7EC] dark:border-[#292D33] text-xs space-y-1"
+                    className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] text-xs space-y-1"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold capitalize">{key}</span>
+                      <span className="font-semibold capitalize text-[var(--text)]">{key}</span>
                       {info.configured ? (
                         <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
                           <CheckCircle2 className="w-3 h-3" />
-                          {info.status === 'operativo' ? 'Operativo' : 'Configurado'}
+                          {info.status === 'operativo'
+                            ? 'Operativo'
+                            : info.status === 'corpus_local_activo'
+                              ? 'Local activo'
+                              : info.status === 'pgvector_y_local'
+                                ? 'pgvector + local'
+                                : 'Configurado'}
                         </span>
                       ) : info.status === 'opcional_no_utilizado' ? (
-                        <span className="text-[11px] text-[#667085] dark:text-[#949CA6] font-medium">
+                        <span className="text-[11px] text-[var(--text-3)] font-medium">
                           Opcional (no requerido)
                         </span>
                       ) : (
@@ -1108,7 +1211,7 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="font-mono-tech text-[10.5px] text-[#667085] dark:text-[#949CA6]">
+                    <div className="font-mono-tech text-[10.5px] text-[var(--text-3)]">
                       Vars: {info.envVars.join(', ')}
                     </div>
                   </div>
@@ -1117,7 +1220,7 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
             </div>
           )}
 
-          <p className="text-[11px] text-[#667085] dark:text-[#949CA6] leading-relaxed">
+          <p className="text-[11px] text-[var(--text-3)] leading-relaxed">
             Por seguridad, ninguna clave privada ni secreto del servidor se expone al navegador.
             VITE_API_URL y LEXIAPY_FASTAPI_BASE_URL son opcionales y permanecen vacías por defecto.
           </p>
@@ -1125,7 +1228,7 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
       </div>
 
       {/* Seguridad y Arquitectura Institucional Integrada */}
-      <div className="rounded-xl overflow-hidden border border-[#E4E7EC] dark:border-[#292D33]">
+      <div className="rounded-[28px] overflow-hidden border border-[var(--border)]">
         <SecurityAndTechSection />
       </div>
     </div>
