@@ -1,0 +1,14 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'>
+  <rect width='512' height='512' rx='100' fill='#0f172a'/>
+  <circle cx='256' cy='256' r='200' fill='none' stroke='#e2e8f0' stroke-width='16'/>
+  <line x1='256' y1='110' x2='256' y2='400' stroke='#cbd5e1' stroke-width='18' stroke-linecap='round'/>
+  <line x1='190' y1='400' x2='322' y2='400' stroke='#cbd5e1' stroke-width='18' stroke-linecap='round'/>
+  <line x1='130' y1='170' x2='382' y2='170' stroke='#cbd5e1' stroke-width='18' stroke-linecap='round'/>
+  <circle cx='256' cy='110' r='18' fill='#f59e0b'/>
+  <line x1='130' y1='170' x2='90' y2='270' stroke='#94a3b8' stroke-width='8'/>
+  <line x1='130' y1='170' x2='170' y2='270' stroke='#94a3b8' stroke-width='8'/>
+  <path d='M90 270 Q130 310 170 270 Z' fill='#e2e8f0'/>
+  <line x1='382' y1='170' x2='342' y2='270' stroke='#94a3b8' stroke-width='8'/>
+  <line x1='382' y1='170' x2='422' y2='270' stroke='#94a3b8' stroke-width='8'/>
+  <path d='M342 270 Q382 310 422 270 Z' fill='#e2e8f0'/>
+</svg>

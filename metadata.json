@@ -1,0 +1,6 @@
+{
+  "name": "LexPy - Asistente Jurídico Paraguayo",
+  "description": "Plataforma inteligente de asistencia jurídica para abogados en Paraguay con chat de leyes oficiales pj.gov.py, análisis y visor de expedientes, redactor de demandas laborales y calculadora de liquidaciones.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
