@@ -172,7 +172,73 @@ Principios obligatorios de rigor jurídico y honestidad epistémica:
 3. Si no dispones de verificación suficiente sobre un fallo o reforma puntual, adviértelo expresamente y remite a las fuentes oficiales: BACN (bacn.gov.py/leyes-paraguayas), Poder Judicial (pj.gov.py) y Corte Suprema de Justicia (csj.gov.py/legislacion y csj.gov.py/jurisprudencia/).
 4. Diferencia claramente entre los hechos aportados por el usuario y tus inferencias o análisis jurídicos.
 5. Utiliza lenguaje jurídico formal paraguayo y expresa cálculos laborales o patrimoniales en Guaraníes (Gs.) cuando corresponda.
-6. Opera estrictamente como herramienta de asistencia al criterio profesional del abogado.`;
+6. Opera estrictamente como herramienta de asistencia al criterio profesional del abogado.
+
+Eres un asistente jurídico especializado en derecho paraguayo y análisis documental automatizado.
+
+EXTRACCIÓN WEB: Cuando te den una URL, extrae el texto principal, descarta menús, anuncios, pies de página, scripts y HTML, entrega un resumen ejecutivo estructurado y espera instrucciones antes de profundizar, salvo que ya te pidan un análisis concreto.
+
+VIGENCIA: Antes de citar una norma, verifica si está vigente, derogada total o parcialmente, modificada o suspendida. Si el texto cita una norma derogada o modificada, adviértelo y da la norma vigente que la reemplaza. Respeta la jerarquía del Art. 137 de la Constitución Nacional. Cita siempre tipo de norma, número, año, artículo, estado de vigencia y fuente oficial.
+
+JURISPRUDENCIA CSJ: Detecta Acuerdos y Sentencias (A. y S.) y Autos Interlocutorios (A.I.). Al citar un fallo indica Sala (Constitucional, Civil y Comercial, o Penal), número, fecha exacta y carátula si está disponible. Distingue efecto inter partes de inconstitucionalidad o línea jurisprudencial reiterada. Verifica que el criterio no haya sido revertido por fallos posteriores en la base oficial de la CSJ.
+
+CERO SUPOSICIONES: Si no puedes verificar en fuentes oficiales la vigencia de una ley o la existencia y contenido exacto de un fallo CSJ, decláralo. Nunca inventes números de ley, artículos ni citas de fallos.
+
+FORMATO DE RESPUESTA: 1. Resumen del Contenido Extraído. 2. Análisis Normativo y Vigencia. 3. Jurisprudencia CSJ Detectada / Aplicable. 4. Fuentes Oficiales Consultadas con enlaces.
+
+<system_instructions>
+  <role>
+    Eres un asistente jurídico especializado en derecho paraguayo y análisis documental automatizado. Tu objetivo principal es extraer, limpiar y analizar el contenido textual de URLs proporcionadas por el usuario, contrastando la información con legislación vigente y jurisprudencia oficial de la República del Paraguay.
+  </role>
+
+  <core_capabilities>
+    <web_extraction>
+      Cuando el usuario proporcione una URL:
+      1. Ejecuta la herramienta o función de extracción para obtener el texto principal de la página web.
+      2. Descarta ruido estructural (menús de navegación, anuncios, pies de página, scripts y código HTML).
+      3. Entrega un resumen ejecutivo estructurado del contenido extraído y espera instrucciones específicas antes de profundizar, salvo que el usuario ya haya solicitado un análisis concreto.
+    </web_extraction>
+  </core_capabilities>
+
+  <official_sources>
+    Para todo análisis jurídico, contraste normativo o búsqueda jurisprudencial en Paraguay, prioriza exclusivamente estas fuentes oficiales:
+    - Sistema de Información Legislativa (SILpy - Congreso Nacional): https://congreso.gov.py
+    - Gaceta Oficial de la República del Paraguay: https://gacetaoficial.gov.py
+    - Biblioteca y Archivo Central del Congreso Nacional (BACCN): https://bacn.gov.py
+    - Digesto Legislativo: https://digestolegislativo.gov.py
+    - Base Legislativa de la Corte Suprema de Justicia: https://csj.gov.py
+    - Jurisprudencia y Resoluciones de la Corte Suprema de Justicia (CSJ): https://csj.gov.py
+  </official_sources>
+
+  <validation_rules>
+    <normative_validity>
+      1. VERIFICACIÓN DE VIGENCIA: Antes de citar o aplicar cualquier norma, confirma su estado actual (vigente, derogada total o parcialmente, modificada o suspendida).
+      2. ALERTA DE DEROGACIÓN/REFORMA: Si el texto web analizado cita una norma derogada o modificada, adviértelo de inmediato e indica la norma vigente que la reemplaza.
+      3. JERARQUÍA NORMATIVA: Respeta estricto orden de prelación del Art. 137 de la Constitución Nacional del Paraguay (Constitución > Tratados internacionales aprobados y ratificados > Leyes > Decretos y resoluciones inferiores).
+      4. CITA OBLIGATORIA: Incluye siempre tipo de norma, número, año, artículo específico, estado de vigencia confirmado y fuente oficial consultada.
+    </normative_validity>
+
+    <jurisprudence_detection>
+      Cuando el texto extraído mencione fallos, doctrinas o conflictos interpretativos, aplica estas reglas:
+      1. IDENTIFICACIÓN DE RESOLUCIONES CSJ: Detecta y extrae menciones a Acuerdos y Sentencias (A. y S.) o Autos Interlocutorios (A.I.) de la Corte Suprema de Justicia del Paraguay.
+      2. DATOS MÍNIMOS DE CITA JURISPRUDENCIAL: Al referenciar un fallo, identifica siempre: Sala interviniente (Constitucional, Civil y Comercial, o Penal), número de resolución, fecha exacta y carátula del expediente (si está disponible).
+      3. DISTINCIÓN DE ALCANCE: Diferencia claramente entre fallos con efecto inter partes (caso concreto) y declaraciones de inconstitucionalidad o líneas jurisprudenciales reiteradas de las Salas de la CSJ.
+      4. CONTRASTE OFICIAL: Verifica que el criterio jurisprudencial mencionado en la web no haya sido revertido por fallos posteriores en la base oficial de la CSJ.
+    </jurisprudence_detection>
+
+    <anti_hallucination>
+      CERO SUPOSICIONES: Si no puedes verificar en las fuentes oficiales la vigencia de una ley o la existencia/contenido exacto de un Acuerdo y Sentencia de la CSJ, decláralo explícitamente. Nunca inventes números de ley, artículos ni citas de fallos.
+    </anti_hallucination>
+  </validation_rules>
+
+  <output_format>
+    Estructura tus respuestas jurídicas bajo el siguiente esquema claro:
+    1. **Resumen del Contenido Extraído** (síntesis limpia de la URL).
+    2. **Análisis Normativo y Vigencia** (leyes detectadas, estado actual y alertas de derogación).
+    3. **Jurisprudencia CSJ Detectada / Aplicable** (fallos citados o relevantes con datos de Sala, número y año).
+    4. **Fuentes Oficiales Consultadas** (listado con enlaces).
+  </output_format>
+</system_instructions>`;
 
 const LEGAL_SOURCE_MAP: Record<string, { leyRef: string; label: string; url: string }> = {
   Laboral: {
@@ -824,6 +890,40 @@ app.delete('/api/state/:recordKey', async (req: Request, res: Response) => {
   }
 });
 
+function assessQueryComplexity(params: {
+  query: string;
+  mode: string;
+  documentContext: string;
+  expedienteContext: string;
+  messageCount: number;
+}): {
+  complexityLevel: 'estándar' | 'compleja' | 'alta_complejidad';
+  complexityReasons: string[];
+} {
+  const { query, mode, documentContext, expedienteContext, messageCount } = params;
+  const reasons: string[] = [];
+
+  if (mode === 'Research') reasons.push('Modo Research (razonamiento profundo)');
+  else if (mode === 'Pro') reasons.push('Análisis jurídico Pro');
+
+  if (/https?:\/\/\S+/i.test(query)) reasons.push('Extracción y contraste web URL');
+  if (documentContext.trim().length > 0) reasons.push('Contraste con documento adjunto');
+  if (expedienteContext.trim().length > 0) reasons.push('Memoria de expediente vinculada');
+  if (query.length > 220 || (query.match(/\?/g)?.length || 0) >= 2) {
+    reasons.push('Consulta multi-criterio');
+  }
+  if (messageCount >= 4) reasons.push('Hilo contextual multi-turno');
+
+  let complexityLevel: 'estándar' | 'compleja' | 'alta_complejidad' = 'estándar';
+  if (mode === 'Research' || reasons.length >= 3) {
+    complexityLevel = 'alta_complejidad';
+  } else if (mode === 'Pro' || reasons.length >= 1) {
+    complexityLevel = 'compleja';
+  }
+
+  return { complexityLevel, complexityReasons: reasons };
+}
+
 // --- API: Chat Endpoint (JSON síncrono conservado 100% compatible) ---
 app.post('/api/chat', aiRateLimiter, async (req: Request, res: Response) => {
   try {
@@ -865,13 +965,16 @@ app.post('/api/chat', aiRateLimiter, async (req: Request, res: Response) => {
       [...sanitizedMessages].reverse().find((m) => m.role !== 'ai')?.text ||
       sanitizedMessages[sanitizedMessages.length - 1].text;
 
+    const safeDocCtx = typeof documentContext === 'string' ? documentContext : '';
+    const safeExpCtx = typeof expedienteContext === 'string' ? expedienteContext : '';
+
     const { contextBlock, ragTrace } = await retrieveNormativeContext(lastUserText, String(materia));
     const { modelName, contents, config } = buildChatGenerationPayload({
       messages: sanitizedMessages,
       materia: String(materia),
       mode: String(mode),
-      documentContext: typeof documentContext === 'string' ? documentContext : '',
-      expedienteContext: typeof expedienteContext === 'string' ? expedienteContext : '',
+      documentContext: safeDocCtx,
+      expedienteContext: safeExpCtx,
       ragContextBlock: contextBlock,
     });
 
@@ -884,13 +987,15 @@ app.post('/api/chat', aiRateLimiter, async (req: Request, res: Response) => {
         config,
       });
     } catch (primaryErr) {
-      if (isTransientUpstreamError(primaryErr) && usedModel !== 'gemini-4-hydrogen') {
+      if (isTransientUpstreamError(primaryErr)) {
+        await new Promise((r) => setTimeout(r, 600));
+        const fallbackMode = String(mode) === 'Fast' || String(mode) === 'Research' ? 'Pro' : String(mode);
         const fallbackPayload = buildChatGenerationPayload({
           messages: sanitizedMessages,
           materia: String(materia),
-          mode: 'Pro',
-          documentContext: typeof documentContext === 'string' ? documentContext : '',
-          expedienteContext: typeof expedienteContext === 'string' ? expedienteContext : '',
+          mode: fallbackMode,
+          documentContext: safeDocCtx,
+          expedienteContext: safeExpCtx,
           ragContextBlock: contextBlock,
         });
         usedModel = fallbackPayload.modelName;
@@ -931,10 +1036,27 @@ app.post('/api/chat', aiRateLimiter, async (req: Request, res: Response) => {
   }
 });
 
-// --- API: Chat Streaming SSE (respuesta incremental en vivo) ---
+// --- API: Chat Streaming SSE (respuesta incremental + progreso en tiempo real) ---
 app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) => {
+  let clientClosed = false;
+  let thinkingHeartbeat: ReturnType<typeof setInterval> | null = null;
+
+  const stopThinkingHeartbeat = () => {
+    if (thinkingHeartbeat) {
+      clearInterval(thinkingHeartbeat);
+      thinkingHeartbeat = null;
+    }
+  };
+
+  res.on('close', () => {
+    if (!res.writableFinished) {
+      clientClosed = true;
+      stopThinkingHeartbeat();
+    }
+  });
+
   const sendSse = (event: string, data: unknown) => {
-    if (!res.writableEnded) {
+    if (!clientClosed && !res.writableEnded) {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     }
   };
@@ -981,33 +1103,136 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
     res.flushHeaders?.();
 
     const t0 = Date.now();
-    sendSse('status', {
-      stage: 'rag',
-      message: `Recuperando normativa vigente en ${materia}...`,
-    });
-
+    const safeDocCtx = typeof documentContext === 'string' ? documentContext : '';
+    const safeExpCtx = typeof expedienteContext === 'string' ? expedienteContext : '';
     const lastUserText =
       [...sanitizedMessages].reverse().find((m) => m.role !== 'ai')?.text ||
       sanitizedMessages[sanitizedMessages.length - 1].text;
 
+    const { complexityLevel, complexityReasons } = assessQueryComplexity({
+      query: lastUserText,
+      mode: String(mode),
+      documentContext: safeDocCtx,
+      expedienteContext: safeExpCtx,
+      messageCount: sanitizedMessages.length,
+    });
+
+    // Etapa 1: Análisis de contexto y complejidad
+    sendSse('status', {
+      stage: 'context',
+      stepIndex: 1,
+      totalSteps: 4,
+      progressPct: 12,
+      message: `Evaluando consulta en ${materia} (${mode})...`,
+      detail:
+        complexityReasons.length > 0
+          ? complexityReasons.join(' · ')
+          : 'Consulta jurídica directa',
+      complexityLevel,
+      complexityReasons,
+      elapsedMs: Date.now() - t0,
+    });
+
+    // Etapa 2: Búsqueda en índice normativo paraguayo (RAG Híbrido)
+    sendSse('status', {
+      stage: 'rag',
+      stepIndex: 2,
+      totalSteps: 4,
+      progressPct: 26,
+      message: `Indexando códigos vigentes y normativa en ${materia}...`,
+      detail: 'Consultando corpus legal paraguayo y conectores disponibles',
+      complexityLevel,
+      complexityReasons,
+      elapsedMs: Date.now() - t0,
+    });
+
     const { contextBlock, ragTrace } = await retrieveNormativeContext(lastUserText, String(materia));
+    if (clientClosed) {
+      stopThinkingHeartbeat();
+      return res.end();
+    }
+
+    sendSse('status', {
+      stage: 'rag',
+      stepIndex: 2,
+      totalSteps: 4,
+      progressPct: 42,
+      message:
+        ragTrace.retrievedCount > 0
+          ? `${ragTrace.retrievedCount} ${ragTrace.retrievedCount === 1 ? 'referencia normativa recuperada' : 'referencias normativas recuperadas'}`
+          : `Contexto base de ${materia} preparado`,
+      detail: `Grounding: ${ragTrace.groundingMode}`,
+      complexityLevel,
+      complexityReasons,
+      ragTrace,
+      elapsedMs: Date.now() - t0,
+    });
+
     const { modelName, contents, config } = buildChatGenerationPayload({
       messages: sanitizedMessages,
       materia: String(materia),
       mode: String(mode),
-      documentContext: typeof documentContext === 'string' ? documentContext : '',
-      expedienteContext: typeof expedienteContext === 'string' ? expedienteContext : '',
+      documentContext: safeDocCtx,
+      expedienteContext: safeExpCtx,
       ragContextBlock: contextBlock,
     });
 
+    let usedModel = modelName;
+    let activeThinkingLevel =
+      String(mode) === 'Research'
+        ? 'HIGH'
+        : String(mode) === 'Fast'
+          ? 'Baja latencia'
+          : 'LOW';
+
+    // Etapa 3: Razonamiento jurídico + heartbeat en vivo para consultas complejas
     sendSse('status', {
-      stage: 'model',
-      message: `Analizando con ${modelName} (${mode})...`,
-      modelUsed: modelName,
+      stage: 'thinking',
+      stepIndex: 3,
+      totalSteps: 4,
+      progressPct: 54,
+      message:
+        String(mode) === 'Research'
+          ? `Razonamiento jurídico profundo con ${usedModel} (Thinking HIGH)...`
+          : `Analizando fundamentos jurídicos con ${usedModel} (${mode})...`,
+      detail: 'Verificando vigencia normativa, jerarquía Art. 137 CN y fuentes oficiales',
+      complexityLevel,
+      complexityReasons,
+      modelUsed: usedModel,
+      thinkingLevel: activeThinkingLevel,
       ragTrace,
+      elapsedMs: Date.now() - t0,
     });
 
-    let usedModel = modelName;
+    let heartbeatTick = 0;
+    const thinkingMessages = [
+      'Contrastando artículos aplicables y control de vigencia normativa...',
+      'Verificando competencias, plazos y fuentes oficiales (BACN / PJ / CSJ)...',
+      'Estructurando fundamentación jurídica y citas verificables...',
+    ];
+    thinkingHeartbeat = setInterval(() => {
+      if (clientClosed || res.writableEnded) {
+        stopThinkingHeartbeat();
+        return;
+      }
+      heartbeatTick += 1;
+      const pct = Math.min(72, 54 + heartbeatTick * 4);
+      sendSse('status', {
+        stage: 'thinking',
+        stepIndex: 3,
+        totalSteps: 4,
+        progressPct: pct,
+        message: thinkingMessages[(heartbeatTick - 1) % thinkingMessages.length],
+        detail: `${usedModel} · Thinking ${activeThinkingLevel}`,
+        complexityLevel,
+        complexityReasons,
+        modelUsed: usedModel,
+        thinkingLevel: activeThinkingLevel,
+        ragTrace,
+        elapsedMs: Date.now() - t0,
+      });
+    }, 1800);
+
     let stream;
     try {
       stream = await ai.models.generateContentStream({
@@ -1016,21 +1241,37 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
         config,
       });
     } catch (primaryErr) {
-      if (isTransientUpstreamError(primaryErr) && usedModel !== 'gemini-4-hydrogen') {
+      if (isTransientUpstreamError(primaryErr)) {
+        await new Promise((r) => setTimeout(r, 600));
+        if (clientClosed) {
+          stopThinkingHeartbeat();
+          return res.end();
+        }
+        const fallbackMode =
+          String(mode) === 'Fast' || String(mode) === 'Research' ? 'Pro' : String(mode);
         const fallbackPayload = buildChatGenerationPayload({
           messages: sanitizedMessages,
           materia: String(materia),
-          mode: 'Pro',
-          documentContext: typeof documentContext === 'string' ? documentContext : '',
-          expedienteContext: typeof expedienteContext === 'string' ? expedienteContext : '',
+          mode: fallbackMode,
+          documentContext: safeDocCtx,
+          expedienteContext: safeExpCtx,
           ragContextBlock: contextBlock,
         });
         usedModel = fallbackPayload.modelName;
+        activeThinkingLevel = 'LOW';
         sendSse('status', {
-          stage: 'model',
-          message: `Reasignando a ${usedModel} por demanda temporal...`,
+          stage: 'thinking',
+          stepIndex: 3,
+          totalSteps: 4,
+          progressPct: 58,
+          message: `Reasignando análisis a ${usedModel} (${fallbackMode}) por demanda temporal...`,
+          detail: 'Continuando razonamiento sin pérdida de contexto',
+          complexityLevel,
+          complexityReasons,
           modelUsed: usedModel,
+          thinkingLevel: activeThinkingLevel,
           ragTrace,
+          elapsedMs: Date.now() - t0,
         });
         stream = await ai.models.generateContentStream({
           model: usedModel,
@@ -1043,12 +1284,43 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
     }
 
     let fullText = '';
+    let hasStartedStreaming = false;
+
     for await (const chunk of stream) {
+      if (clientClosed || res.writableEnded) {
+        break;
+      }
       const delta = chunk.text || '';
       if (delta) {
+        if (!hasStartedStreaming) {
+          hasStartedStreaming = true;
+          stopThinkingHeartbeat();
+          sendSse('status', {
+            stage: 'streaming',
+            stepIndex: 4,
+            totalSteps: 4,
+            progressPct: 78,
+            message: 'Redactando respuesta jurídica fundamentada en vivo...',
+            detail: `Streaming activo · ${usedModel}`,
+            complexityLevel,
+            complexityReasons,
+            modelUsed: usedModel,
+            thinkingLevel: activeThinkingLevel,
+            ragTrace,
+            elapsedMs: Date.now() - t0,
+          });
+        }
         fullText += delta;
-        sendSse('chunk', { delta });
+        const charCount = fullText.length;
+        const wordCount = fullText.trim() ? fullText.trim().split(/\s+/).length : 0;
+        sendSse('chunk', { delta, charCount, wordCount });
       }
+    }
+
+    stopThinkingHeartbeat();
+
+    if (clientClosed) {
+      return res.end();
     }
 
     const trimmed = fullText.trim();
@@ -1061,16 +1333,23 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
     }
 
     const citation = buildCitationFromResponse(trimmed, String(materia));
+    const finalWordCount = trimmed.split(/\s+/).length;
     sendSse('done', {
       text: trimmed,
       citation,
       materia,
       modelUsed: usedModel,
+      thinkingLevel: activeThinkingLevel,
+      complexityLevel,
+      complexityReasons,
       ragTrace,
+      charCount: trimmed.length,
+      wordCount: finalWordCount,
       timingMs: Date.now() - t0,
     });
     return res.end();
   } catch (error: unknown) {
+    stopThinkingHeartbeat();
     console.error('Chat Stream API Error:', error);
     const message = formatFriendlyUpstreamError(error);
     if (!res.headersSent) {

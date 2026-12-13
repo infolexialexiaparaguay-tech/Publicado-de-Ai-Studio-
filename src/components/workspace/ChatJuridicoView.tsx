@@ -1,15 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
   FilePlus2,
+  Loader2,
   Paperclip,
   Plus,
   Send,
   ShieldAlert,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -32,6 +35,31 @@ interface ChatJuridicoViewProps {
   onBackToHome?: () => void;
 }
 
+type ChatMode = 'Fast' | 'Pro' | 'Research';
+type StreamStageKey = 'context' | 'rag' | 'thinking' | 'streaming';
+
+interface LiveStreamProgress {
+  stage: StreamStageKey;
+  stepIndex: number;
+  progressPct: number;
+  message: string;
+  detail: string;
+  complexityLevel: 'estándar' | 'compleja' | 'alta_complejidad';
+  complexityReasons: string[];
+  modelUsed?: string;
+  thinkingLevel?: string;
+  ragTrace?: RagTraceInfo;
+  charCount: number;
+  wordCount: number;
+}
+
+const STREAM_PIPELINE_STEPS: Array<{ key: StreamStageKey; step: number; label: string }> = [
+  { key: 'context', step: 1, label: 'Contexto' },
+  { key: 'rag', step: 2, label: 'Fuentes RAG' },
+  { key: 'thinking', step: 3, label: 'Análisis IA' },
+  { key: 'streaming', step: 4, label: 'Redacción en vivo' },
+];
+
 function createInitialConversation(materia: string): ChatConversation {
   return {
     id: `conv-${Date.now()}`,
@@ -40,6 +68,12 @@ function createInitialConversation(materia: string): ChatConversation {
     updatedAt: new Date().toISOString(),
     messages: [],
   };
+}
+
+function formatComplexityLabel(level: LiveStreamProgress['complexityLevel']): string {
+  if (level === 'alta_complejidad') return 'Consulta compleja · Razonamiento profundo';
+  if (level === 'compleja') return 'Consulta estructurada';
+  return 'Consulta directa';
 }
 
 export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
@@ -53,7 +87,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   onNavigateSection,
   onBackToHome,
 }) => {
-  const [mode, setMode] = useState<'Fast' | 'Pro' | 'Research'>('Pro');
+  const [mode, setMode] = useState<ChatMode>('Pro');
   const [isTemporaryMode, setIsTemporaryMode] = useState(false);
   const [showRagPanel, setShowRagPanel] = useState(false);
   const [selectedRagStep, setSelectedRagStep] = useState(0);
@@ -70,22 +104,32 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   const [attachedDocName, setAttachedDocName] = useState<string | null>(null);
   const [attachedDocText, setAttachedDocText] = useState<string>('');
   const [isTyping, setIsTyping] = useState(false);
-  const [streamStageText, setStreamStageText] = useState<string>('Iniciando consulta jurídica...');
+  const [streamProgress, setStreamProgress] = useState<LiveStreamProgress | null>(null);
   const [streamingDraftText, setStreamingDraftText] = useState<string>('');
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const activeReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
+  const hasUserInteractedRef = useRef<boolean>(false);
 
   const activeConv =
-    conversations.find((c) => c.id === activeConvId) || conversations[0] || createInitialConversation(materia);
+    conversations.find((c) => c.id === activeConvId) ||
+    conversations[0] ||
+    createInitialConversation(materia);
   const currentMessages = isTemporaryMode ? tempMessages : activeConv.messages;
   const activeExpediente = expedientes.find((e) => e.id === activeExpedienteId) || null;
 
   useEffect(() => {
     let active = true;
     void persistenceService.hydrate<ChatConversation[]>('conversations').then((remote) => {
-      if (active && Array.isArray(remote) && remote.length > 0) {
+      if (
+        active &&
+        !hasUserInteractedRef.current &&
+        Array.isArray(remote) &&
+        remote.length > 0
+      ) {
         setConversations(remote);
         setActiveConvId(remote[0].id);
       }
@@ -100,6 +144,13 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   }, [conversations]);
 
   useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      void activeReaderRef.current?.cancel().catch(() => {});
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isTyping) {
       setElapsedSeconds(0);
       return;
@@ -112,11 +163,25 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [currentMessages.length, isTyping, streamingDraftText]);
+  }, [currentMessages.length, isTyping, streamingDraftText, streamProgress?.stepIndex]);
 
-  const sendMessage = async (textOverride?: string) => {
+  const handleStopGeneration = () => {
+    abortControllerRef.current?.abort();
+    void activeReaderRef.current?.cancel().catch(() => {});
+  };
+
+  const sendMessage = async (textOverride?: string, modeOverride?: ChatMode) => {
     const query = (textOverride ?? chatInput).trim();
     if (!query || isTyping) return;
+
+    hasUserInteractedRef.current = true;
+    const effectiveMode = modeOverride ?? mode;
+    if (modeOverride && modeOverride !== mode) {
+      setMode(modeOverride);
+    }
+
+    const targetConvId = activeConv.id;
+    const targetTempMode = isTemporaryMode;
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
@@ -127,12 +192,12 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
 
     const nextMessages = [...currentMessages, userMsg];
 
-    if (isTemporaryMode) {
+    if (targetTempMode) {
       setTempMessages(nextMessages);
     } else {
       setConversations((prev) =>
         prev.map((c) =>
-          c.id === activeConv.id
+          c.id === targetConvId
             ? {
                 ...c,
                 materia,
@@ -146,9 +211,38 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
     }
 
     if (!textOverride) setChatInput('');
+
+    const hasUrl = /https?:\/\/\S+/i.test(query);
+    const initialReasons: string[] = [];
+    if (effectiveMode === 'Research') initialReasons.push('Modo Research (razonamiento profundo)');
+    else if (effectiveMode === 'Pro') initialReasons.push('Análisis jurídico Pro');
+    if (hasUrl) initialReasons.push('Extracción web URL');
+    if (attachedDocText.trim()) initialReasons.push('Documento adjunto');
+    if (activeExpediente) initialReasons.push('Memoria de expediente');
+
+    const initialComplexity: LiveStreamProgress['complexityLevel'] =
+      effectiveMode === 'Research' || initialReasons.length >= 3
+        ? 'alta_complejidad'
+        : effectiveMode === 'Pro' || initialReasons.length >= 1
+          ? 'compleja'
+          : 'estándar';
+
     setIsTyping(true);
     setStreamingDraftText('');
-    setStreamStageText(`Consultando índice normativo en ${materia}...`);
+    setStreamProgress({
+      stage: 'context',
+      stepIndex: 1,
+      progressPct: 10,
+      message: `Evaluando consulta en ${materia} (${effectiveMode})...`,
+      detail: initialReasons.length > 0 ? initialReasons.join(' · ') : 'Consulta jurídica directa',
+      complexityLevel: initialComplexity,
+      complexityReasons: initialReasons,
+      charCount: 0,
+      wordCount: 0,
+    });
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     const expedienteContext = activeExpediente
       ? `Expediente: ${activeExpediente.expediente} | Carátula: ${activeExpediente.caratula} | Juzgado: ${activeExpediente.juzgado} | Fuero: ${activeExpediente.fuero} | Estado: ${activeExpediente.estado} | Notas: ${activeExpediente.notasMemoria}`
@@ -157,76 +251,201 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
     const requestBody = {
       messages: nextMessages.filter((m) => !m.isError),
       materia,
-      mode,
+      mode: effectiveMode,
       documentContext: attachedDocText,
       expedienteContext,
     };
 
     const appendAiMessage = (aiMsg: ChatMessage) => {
-      if (isTemporaryMode) {
+      if (targetTempMode) {
         setTempMessages((prev) => [...prev, aiMsg]);
       } else {
         setConversations((prev) =>
           prev.map((c) =>
-            c.id === activeConv.id
-              ? { ...c, updatedAt: new Date().toISOString(), messages: [...nextMessages, aiMsg] }
+            c.id === targetConvId
+              ? {
+                  ...c,
+                  updatedAt: new Date().toISOString(),
+                  messages: [...c.messages.filter((m) => m.id !== aiMsg.id), aiMsg],
+                }
               : c
           )
         );
       }
     };
 
+    let streamedSoFar = '';
+    let latestRagTrace: RagTraceInfo | undefined;
+    let latestModelUsed: string | undefined;
+    let latestComplexity: LiveStreamProgress['complexityLevel'] = initialComplexity;
+
     try {
       const streamRes = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.chatStream), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requestBody),
+        signal: controller.signal,
       });
 
       const contentType = streamRes.headers.get('content-type') || '';
 
       if (streamRes.ok && contentType.includes('text/event-stream') && streamRes.body) {
         const reader = streamRes.body.getReader();
+        activeReaderRef.current = reader;
         const decoder = new TextDecoder();
         let buffer = '';
-        let finalPayload: {
+
+        type SseFinalPayload = {
           text?: string;
           citation?: ChatMessage['citation'];
           materia?: string;
           modelUsed?: string;
           ragTrace?: RagTraceInfo;
-        } | null = null;
-        let streamedSoFar = '';
+          timingMs?: number;
+          complexityLevel?: ChatMessage['complexityLevel'];
+        };
+        let finalPayload: SseFinalPayload | null = null;
+
+        const processSseChunk = (rawEvent: string): SseFinalPayload | null => {
+          const lines = rawEvent.split('\n');
+          let eventType = 'message';
+          let dataStr = '';
+          for (const line of lines) {
+            if (line.startsWith('event:')) eventType = line.slice(6).trim();
+            if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+          }
+          if (!dataStr) return null;
+          let parsed: Record<string, unknown>;
+          try {
+            parsed = JSON.parse(dataStr) as Record<string, unknown>;
+          } catch {
+            return null;
+          }
+
+          if (eventType === 'status') {
+            const incomingStage = parsed.stage;
+            const stage: StreamStageKey =
+              incomingStage === 'context' ||
+              incomingStage === 'rag' ||
+              incomingStage === 'thinking' ||
+              incomingStage === 'streaming'
+                ? incomingStage
+                : 'thinking';
+            const stepIndex =
+              typeof parsed.stepIndex === 'number'
+                ? parsed.stepIndex
+                : stage === 'context'
+                  ? 1
+                  : stage === 'rag'
+                    ? 2
+                    : stage === 'thinking'
+                      ? 3
+                      : 4;
+            const progressPct =
+              typeof parsed.progressPct === 'number' ? parsed.progressPct : stepIndex * 20;
+
+            if (parsed.ragTrace && typeof parsed.ragTrace === 'object') {
+              latestRagTrace = parsed.ragTrace as RagTraceInfo;
+            }
+            if (typeof parsed.modelUsed === 'string') {
+              latestModelUsed = parsed.modelUsed;
+            }
+            if (
+              parsed.complexityLevel === 'estándar' ||
+              parsed.complexityLevel === 'compleja' ||
+              parsed.complexityLevel === 'alta_complejidad'
+            ) {
+              latestComplexity = parsed.complexityLevel;
+            }
+
+            setStreamProgress((prev) => ({
+              stage,
+              stepIndex,
+              progressPct: Math.max(prev?.progressPct ?? 0, progressPct),
+              message:
+                typeof parsed.message === 'string' && parsed.message
+                  ? parsed.message
+                  : prev?.message || 'Procesando consulta...',
+              detail:
+                typeof parsed.detail === 'string'
+                  ? parsed.detail
+                  : prev?.detail || '',
+              complexityLevel: latestComplexity,
+              complexityReasons: Array.isArray(parsed.complexityReasons)
+                ? parsed.complexityReasons.map(String)
+                : prev?.complexityReasons || initialReasons,
+              modelUsed: latestModelUsed ?? prev?.modelUsed,
+              thinkingLevel:
+                typeof parsed.thinkingLevel === 'string'
+                  ? parsed.thinkingLevel
+                  : prev?.thinkingLevel,
+              ragTrace: latestRagTrace ?? prev?.ragTrace,
+              charCount: prev?.charCount ?? 0,
+              wordCount: prev?.wordCount ?? 0,
+            }));
+          } else if (eventType === 'chunk') {
+            const delta = String(parsed.delta || '');
+            streamedSoFar += delta;
+            setStreamingDraftText(streamedSoFar);
+            const charCount =
+              typeof parsed.charCount === 'number' ? parsed.charCount : streamedSoFar.length;
+            const wordCount =
+              typeof parsed.wordCount === 'number'
+                ? parsed.wordCount
+                : streamedSoFar.trim()
+                  ? streamedSoFar.trim().split(/\s+/).length
+                  : 0;
+
+            setStreamProgress((prev) => {
+              const dynamicPct = Math.min(96, 78 + Math.floor(charCount / 110));
+              return {
+                stage: 'streaming',
+                stepIndex: 4,
+                progressPct: Math.max(prev?.progressPct ?? 78, dynamicPct),
+                message: 'Redactando respuesta jurídica fundamentada en vivo...',
+                detail: prev?.modelUsed ? `Streaming activo · ${prev.modelUsed}` : 'Streaming activo',
+                complexityLevel: prev?.complexityLevel ?? latestComplexity,
+                complexityReasons: prev?.complexityReasons ?? initialReasons,
+                modelUsed: prev?.modelUsed ?? latestModelUsed,
+                thinkingLevel: prev?.thinkingLevel,
+                ragTrace: prev?.ragTrace ?? latestRagTrace,
+                charCount,
+                wordCount,
+              };
+            });
+          } else if (eventType === 'done') {
+            return parsed as SseFinalPayload;
+          } else if (eventType === 'error') {
+            throw new Error(
+              typeof parsed.error === 'string'
+                ? parsed.error
+                : 'Error en transmisión de respuesta jurídica.'
+            );
+          }
+          return null;
+        };
 
         while (true) {
           const { value, done } = await reader.read();
-          if (done) break;
+          if (done) {
+            buffer += decoder.decode();
+            if (buffer.trim()) {
+              for (const trailing of buffer.split('\n\n')) {
+                if (trailing.trim()) {
+                  const maybeDone = processSseChunk(trailing);
+                  if (maybeDone) finalPayload = maybeDone;
+                }
+              }
+            }
+            break;
+          }
           buffer += decoder.decode(value, { stream: true });
           const events = buffer.split('\n\n');
           buffer = events.pop() || '';
 
           for (const rawEvent of events) {
-            const lines = rawEvent.split('\n');
-            let eventType = 'message';
-            let dataStr = '';
-            for (const line of lines) {
-              if (line.startsWith('event:')) eventType = line.slice(6).trim();
-              if (line.startsWith('data:')) dataStr += line.slice(5).trim();
-            }
-            if (!dataStr) continue;
-            const parsed = JSON.parse(dataStr);
-
-            if (eventType === 'status') {
-              if (parsed.message) setStreamStageText(parsed.message);
-            } else if (eventType === 'chunk') {
-              const delta = String(parsed.delta || '');
-              streamedSoFar += delta;
-              setStreamingDraftText(streamedSoFar);
-            } else if (eventType === 'done') {
-              finalPayload = parsed;
-            } else if (eventType === 'error') {
-              throw new Error(parsed.error || 'Error en transmisión de respuesta jurídica.');
-            }
+            const maybeDone = processSseChunk(rawEvent);
+            if (maybeDone) finalPayload = maybeDone;
           }
         }
 
@@ -241,8 +460,24 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
           text: resolvedText,
           citation: finalPayload?.citation,
           materia: finalPayload?.materia || materia,
-          modelUsed: finalPayload?.modelUsed,
-          ragTrace: finalPayload?.ragTrace,
+          modelUsed: finalPayload?.modelUsed || latestModelUsed,
+          ragTrace: finalPayload?.ragTrace || latestRagTrace,
+          timingMs: finalPayload?.timingMs,
+          complexityLevel: finalPayload?.complexityLevel || latestComplexity,
+        });
+      } else if (streamRes.ok && contentType.includes('application/json')) {
+        const data = await streamRes.json().catch(() => ({}));
+        if (!data?.text) {
+          throw new Error(data?.error || 'El servidor devolvió una respuesta vacía.');
+        }
+        appendAiMessage({
+          id: `a-${Date.now()}`,
+          role: 'ai',
+          text: data.text,
+          citation: data.citation,
+          materia: data.materia || materia,
+          modelUsed: data.modelUsed,
+          ragTrace: data.ragTrace,
         });
       } else {
         if (!streamRes.ok) {
@@ -251,10 +486,22 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
             errData?.error || `No se pudo completar la consulta en el servidor (HTTP ${streamRes.status}).`
           );
         }
+        setStreamProgress((prev) =>
+          prev
+            ? {
+                ...prev,
+                stage: 'thinking',
+                stepIndex: 3,
+                progressPct: 60,
+                message: 'Completando consulta mediante endpoint JSON...',
+              }
+            : null
+        );
         const fallbackRes = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.chat), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(requestBody),
+          signal: controller.signal,
         });
         const data = await fallbackRes.json().catch(() => ({}));
         if (!fallbackRes.ok) {
@@ -273,20 +520,52 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
         });
       }
     } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Error de conexión con el servicio de IA jurídica.';
+      const isAborted =
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError');
 
-      appendAiMessage({
-        id: `err-${Date.now()}`,
-        role: 'ai',
-        isError: true,
-        materia,
-        text: `No fue posible obtener respuesta del motor de IA en este momento: ${message}\n\nPuedes verificar la configuración de GEMINI_API_KEY en Seguridad e Integraciones o consultar directamente los códigos vigentes indexados en la Biblioteca Normativa.`,
-      });
+      if (isAborted) {
+        const partial = streamedSoFar.trim();
+        if (partial) {
+          appendAiMessage({
+            id: `a-${Date.now()}`,
+            role: 'ai',
+            text: `${partial}\n\n[Generación detenida por el profesional durante la redacción en vivo]`,
+            materia,
+            modelUsed: latestModelUsed,
+            ragTrace: latestRagTrace,
+            complexityLevel: latestComplexity,
+            interrupted: true,
+          });
+        } else {
+          appendAiMessage({
+            id: `a-${Date.now()}`,
+            role: 'ai',
+            text: 'Consulta cancelada por el usuario antes de recibir contenido del modelo.',
+            materia,
+            ragTrace: latestRagTrace,
+            interrupted: true,
+          });
+        }
+      } else {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Error de conexión con el servicio de IA jurídica.';
+
+        appendAiMessage({
+          id: `err-${Date.now()}`,
+          role: 'ai',
+          isError: true,
+          materia,
+          text: `No fue posible obtener respuesta del motor de IA en este momento: ${message}\n\nPuedes verificar la configuración de GEMINI_API_KEY en Seguridad e Integraciones o consultar directamente los códigos vigentes indexados en la Biblioteca Normativa.`,
+        });
+      }
     } finally {
+      abortControllerRef.current = null;
+      activeReaderRef.current = null;
       setIsTyping(false);
+      setStreamProgress(null);
       setStreamingDraftText('');
     }
   };
@@ -296,8 +575,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
       const q = pendingQuery;
       onClearPendingQuery();
       if (q.startsWith('__RESEARCH__:')) {
-        setMode('Research');
-        void sendMessage(q.replace('__RESEARCH__:', '').trim());
+        void sendMessage(q.replace('__RESEARCH__:', '').trim(), 'Research');
       } else {
         void sendMessage(q);
       }
@@ -306,6 +584,10 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   }, [pendingQuery]);
 
   const handleNewChat = () => {
+    if (isTyping) {
+      handleStopGeneration();
+    }
+    hasUserInteractedRef.current = true;
     setIsTemporaryMode(false);
     const created = createInitialConversation(materia);
     setConversations((prev) => [created, ...prev]);
@@ -313,6 +595,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   };
 
   const handleDeleteConversation = (id: string) => {
+    hasUserInteractedRef.current = true;
     setConversations((prev) => {
       const filtered = prev.filter((c) => c.id !== id);
       if (filtered.length === 0) {
@@ -344,12 +627,14 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
     } catch {
       setAttachedDocName(file.name);
       setAttachedDocText('');
+    } finally {
+      e.target.value = '';
     }
   };
 
   const handleExportConversation = () => {
     const lines = [
-      `LEXIAPARAGUAY - HISTORIAL DE CONSULTA JURÍDICA`,
+      `LexIAParaguay - HISTORIAL DE CONSULTA JURÍDICA`,
       `Materia: ${materia} | Modo: ${mode}`,
       `Fecha exportación: ${new Date().toLocaleString('es-PY')}`,
       `--------------------------------------------------`,
@@ -367,7 +652,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   };
 
   const handleCopyText = (id: string, text: string) => {
-    navigator.clipboard?.writeText(text);
+    navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 1800);
   };
@@ -379,7 +664,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
       <WorkspaceVisualHeader
         eyebrow="Módulo 01 · Núcleo Inteligente"
         title="LEXIA AI · Asistencia Jurídica Especializada"
-        description="Diálogo técnico sobre legislación y jurisprudencia paraguaya con trazabilidad normativa, contexto documental y memoria por expediente."
+        description="Diálogo técnico sobre legislación y jurisprudencia paraguaya con trazabilidad normativa, progreso en tiempo real, contexto documental y memoria por expediente."
         image={ARCHITECTURAL_MEDIA.despachoTecnologia}
         imageAlt="Despacho jurídico tecnológico LEXIA AI"
         onBackToHome={onBackToHome}
@@ -496,6 +781,8 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        if (isTyping) return;
+                        hasUserInteractedRef.current = true;
                         setActiveConvId(conv.id);
                         onChangeMateria(conv.materia);
                       }}
@@ -503,7 +790,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                     >
                       {conv.title}
                     </button>
-                    {conversations.length > 1 && (
+                    {conversations.length > 1 && !isTyping && (
                       <button
                         type="button"
                         onClick={() => handleDeleteConversation(conv.id)}
@@ -598,7 +885,15 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                     key={m}
                     type="button"
                     onClick={() => setMode(m)}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    disabled={isTyping}
+                    title={
+                      m === 'Fast'
+                        ? 'Respuesta rápida (gemini-3.5-flash-lite)'
+                        : m === 'Pro'
+                          ? 'Análisis equilibrado (gemini-4-hydrogen · Thinking LOW)'
+                          : 'Investigación profunda compleja (gemini-4-hydrogen · Thinking HIGH)'
+                    }
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer disabled:cursor-not-allowed ${
                       mode === m
                         ? 'bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F]'
                         : 'text-[var(--text-2)] hover:text-[var(--text)]'
@@ -629,8 +924,8 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                 </p>
                 <p className="text-xs sm:text-sm text-[var(--text-2)] leading-relaxed">
                   Formula una consulta sobre legislación paraguaya, adjunta el texto de un documento o
-                  vincula un expediente. LEXIA AI asiste tu análisis sin sustituir tu criterio
-                  profesional ni inventar normas.
+                  vincula un expediente. LEXIA AI asiste tu análisis con trazabilidad normativa y
+                  progreso en vivo sin sustituir tu criterio profesional.
                 </p>
                 <div className="pt-2 flex flex-wrap justify-center gap-2">
                   {[
@@ -657,7 +952,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                 className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[90%] md:max-w-[78%] rounded-2xl px-4 py-3.5 text-sm leading-relaxed ${
+                  className={`max-w-[92%] md:max-w-[80%] rounded-2xl px-4 py-3.5 text-sm leading-relaxed ${
                     msg.role === 'user'
                       ? 'bg-[#0B1020] dark:bg-[#2F5FFF] text-white shadow-sm'
                       : msg.isError
@@ -666,13 +961,18 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                   }`}
                 >
                   {msg.role === 'ai' && (
-                    <div className="flex items-center justify-between gap-2 mb-1.5 text-xs">
-                      <div className="flex items-center gap-2 text-[var(--text-3)]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-2 text-[var(--text-3)]">
                         <span className="font-semibold text-[var(--text)]">
                           {msg.isError ? 'Aviso del sistema' : `LEXIA AI · ${msg.materia || materia}`}
                         </span>
                         {msg.modelUsed && (
                           <span className="font-mono-tech text-[11px]">{msg.modelUsed}</span>
+                        )}
+                        {typeof msg.timingMs === 'number' && (
+                          <span className="font-mono-tech tabular-nums text-[11px]">
+                            · {(msg.timingMs / 1000).toFixed(1)}s
+                          </span>
                         )}
                       </div>
                       {!msg.isError && (
@@ -709,25 +1009,27 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                     </div>
                   )}
 
-                  {msg.citation && !msg.isError && (
+                  {(msg.citation || msg.ragTrace) && !msg.isError && (
                     <div className="mt-3 pt-2.5 border-t border-[var(--border)] space-y-2 text-xs">
-                      <div className="flex flex-wrap gap-2 items-center">
-                        {msg.citation.url && (
-                          <a
-                            href={msg.citation.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] hover:border-[#2F5FFF] dark:hover:border-[#D6B25E] font-medium"
-                          >
-                            <span>Fuente: {msg.citation.label || 'Portal Oficial PY'} ↗</span>
-                          </a>
-                        )}
-                        {msg.citation.art && (
-                          <span className="font-mono-tech text-[11px] px-2.5 py-1 rounded-lg bg-[#0B1020] text-[#E7C878] font-medium">
-                            {msg.citation.art}
-                          </span>
-                        )}
-                      </div>
+                      {msg.citation && (
+                        <div className="flex flex-wrap gap-2 items-center">
+                          {msg.citation.url && (
+                            <a
+                              href={msg.citation.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] hover:border-[#2F5FFF] dark:hover:border-[#D6B25E] font-medium"
+                            >
+                              <span>Fuente: {msg.citation.label || 'Portal Oficial PY'} ↗</span>
+                            </a>
+                          )}
+                          {msg.citation.art && (
+                            <span className="font-mono-tech text-[11px] px-2.5 py-1 rounded-lg bg-[#0B1020] text-[#E7C878] font-medium">
+                              {msg.citation.art}
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {msg.ragTrace && (
                         <div className="text-[11px] font-mono-tech text-[var(--text-3)] leading-relaxed">
@@ -743,20 +1045,127 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
               </div>
             ))}
 
-            {isTyping && (
-              <div className="flex justify-start">
-                <div className="max-w-[90%] md:max-w-[78%] rounded-2xl px-4 py-3.5 bg-[var(--surface)] border border-[var(--border)] text-sm space-y-2">
-                  <div className="flex items-center justify-between gap-3 text-xs lex-gold-text font-mono-tech">
-                    <span>{streamStageText}</span>
-                    <span className="tabular-nums">{elapsedSeconds}s</span>
+            {/* Indicador de Progreso en Tiempo Real + Streaming en Vivo */}
+            {isTyping && streamProgress && (
+              <div className="flex justify-start" aria-live="polite">
+                <div className="w-full max-w-[92%] md:max-w-[82%] rounded-2xl p-4 sm:p-5 bg-[var(--surface)] border border-[var(--border)] shadow-sm space-y-3.5">
+                  {/* Cabecera de progreso y controles */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Loader2 className="w-4 h-4 animate-spin lex-gold-text shrink-0" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text)] truncate">
+                          {formatComplexityLabel(streamProgress.complexityLevel)}
+                          {streamProgress.modelUsed ? ` · ${streamProgress.modelUsed}` : ''}
+                        </div>
+                        {streamProgress.complexityReasons.length > 0 && (
+                          <div className="text-[11px] text-[var(--text-3)] truncate">
+                            {streamProgress.complexityReasons.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="font-mono-tech tabular-nums text-xs lex-gold-text font-semibold">
+                        {streamProgress.progressPct}% · {elapsedSeconds}s
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleStopGeneration}
+                        className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] hover:border-red-400 text-[11px] font-semibold text-[var(--text-2)] hover:text-red-600 dark:hover:text-red-400 inline-flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                        <span>Detener</span>
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Barra de progreso real accesible */}
+                  <div
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={streamProgress.progressPct}
+                    aria-label="Progreso del análisis jurídico en tiempo real"
+                    className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden border border-[var(--border)]"
+                  >
+                    <div
+                      className="h-full bg-[#2F5FFF] dark:bg-[#D6B25E] transition-all duration-300 ease-out"
+                      style={{ width: `${streamProgress.progressPct}%` }}
+                    />
+                  </div>
+
+                  {/* Pipeline de 4 etapas en tiempo real */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {STREAM_PIPELINE_STEPS.map((item) => {
+                      const isDone = streamProgress.stepIndex > item.step;
+                      const isActive = streamProgress.stepIndex === item.step;
+                      return (
+                        <div
+                          key={item.key}
+                          className={`px-2.5 py-2 rounded-xl border text-[11px] flex items-center gap-1.5 transition-colors ${
+                            isDone
+                              ? 'bg-[var(--surface-2)] border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-medium'
+                              : isActive
+                                ? 'bg-[var(--surface-2)] border-[#2F5FFF] dark:border-[#D6B25E] text-[var(--text)] font-semibold'
+                                : 'bg-[var(--bg)] border-[var(--border)] text-[var(--text-3)]'
+                          }`}
+                        >
+                          {isDone ? (
+                            <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          ) : isActive ? (
+                            <Loader2 className="w-3 h-3 animate-spin shrink-0 lex-gold-text" aria-hidden="true" />
+                          ) : (
+                            <span className="font-mono-tech tabular-nums text-[10px] w-3 text-center shrink-0">
+                              {item.step}
+                            </span>
+                          )}
+                          <span className="truncate">{item.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Estado detallado actual */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[var(--surface-2)] px-3 py-2 rounded-xl border border-[var(--border)]">
+                    <div className="min-w-0">
+                      <span className="font-medium text-[var(--text)]">{streamProgress.message}</span>
+                      {streamProgress.detail && (
+                        <span className="block text-[11px] font-mono-tech text-[var(--text-3)] mt-0.5 truncate">
+                          {streamProgress.detail}
+                        </span>
+                      )}
+                    </div>
+                    {streamProgress.wordCount > 0 && (
+                      <span className="font-mono-tech tabular-nums text-[11px] text-[var(--text-2)] shrink-0">
+                        {streamProgress.wordCount} palabras · {streamProgress.charCount} car.
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Previsualización inmediata de fuentes RAG recuperadas antes de completar el texto */}
+                  {streamProgress.ragTrace && streamProgress.ragTrace.retrievedRefs.length > 0 && (
+                    <div className="text-[11px] font-mono-tech text-[var(--text-2)] bg-[var(--bg)] px-3 py-2 rounded-xl border border-[var(--border)]">
+                      <span className="lex-gold-text font-semibold">
+                        Normativa recuperada ({streamProgress.ragTrace.retrievedCount}):{' '}
+                      </span>
+                      {streamProgress.ragTrace.retrievedRefs
+                        .map((r) => `${r.ley} ${r.numero}`)
+                        .join(' · ')}
+                    </div>
+                  )}
+
+                  {/* Redacción incremental en vivo */}
                   {streamingDraftText ? (
-                    <div className="whitespace-pre-line text-[var(--text)] leading-relaxed">
+                    <div className="pt-2 border-t border-[var(--border)] whitespace-pre-line text-sm text-[var(--text)] leading-relaxed">
                       {streamingDraftText}
                     </div>
                   ) : (
                     <div className="text-xs text-[var(--text-2)]">
-                      Procesando normativa paraguaya vigente y generando respuesta en tiempo real...
+                      {streamProgress.stage === 'thinking'
+                        ? 'El modelo está verificando normativa aplicable, vigencia e hipótesis procesales antes de iniciar la redacción...'
+                        : 'Preparando recuperación documental y enlace normativo paraguayo...'}
                     </div>
                   )}
                 </div>

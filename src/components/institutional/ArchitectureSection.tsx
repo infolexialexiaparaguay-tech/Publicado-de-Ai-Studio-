@@ -40,7 +40,7 @@ export const ArchitectureSection: React.FC<ArchitectureSectionProps> = ({ onOpen
             Tres motores especializados en comunicación continua con LEXIA AI
           </h2>
           <p className="mt-3 text-sm sm:text-base text-[var(--text-2)] leading-relaxed">
-            LEXIAPARAGUAY no opera como un chat aislado. Su núcleo de inteligencia artificial
+            LexIAParaguay no opera como un chat aislado. Su núcleo de inteligencia artificial
             consulta fuentes jurídicas verificadas, procesa documentación del caso y se articula
             con la gestión operativa del estudio.
           </p>

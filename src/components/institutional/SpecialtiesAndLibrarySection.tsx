@@ -120,7 +120,7 @@ export const SpecialtiesAndLibrarySection: React.FC<SpecialtiesAndLibrarySection
                   Fuentes institucionales oficiales y trazabilidad normativa
                 </h2>
                 <p className="mt-3 text-sm sm:text-base text-[var(--text-2)] leading-relaxed">
-                  El conocimiento jurídico de LEXIAPARAGUAY se ancla en los repositorios públicos
+                  El conocimiento jurídico de LexIAParaguay se ancla en los repositorios públicos
                   oficiales de la República del Paraguay y en nuestra biblioteca interna offline.
                 </p>
                 {onOpenLibrary && (

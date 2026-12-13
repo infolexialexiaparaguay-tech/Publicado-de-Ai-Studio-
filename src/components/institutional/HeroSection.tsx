@@ -10,9 +10,9 @@ import {
   Workflow,
 } from 'lucide-react';
 import {
-  ARCHITECTURAL_MEDIA,
   ECOSYSTEM_CAPABILITIES,
   HERO_PILLARS,
+  OFFICIAL_LOGOS,
 } from '../../data/institutionalContent';
 import { SITE_CONFIG } from '../../config/siteConfig';
 import { AppEntryIntent, type WorkspaceSectionId } from '../../config/integration';
@@ -37,7 +37,7 @@ const HERO_MOCKUP_SAMPLES = [
   {
     id: 'civil',
     materia: 'Procesal Civil',
-    prompt: '¿Cómo se computa el plazo de 9 días para contestar demanda ordinaria ante feriado judicial?',
+    prompt: '¿Cómo se computa el plazo de 18 días para contestar demanda ordinaria ante feriado judicial?',
     fuente: 'Ley 1337/88 CPC · Arts. 148, 149, 150 y 215',
     portal: 'csj.gov.py/legislacion',
     summary:
@@ -73,34 +73,20 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
   return (
     <section id="inicio" className="relative overflow-hidden border-b border-[var(--border)]">
-      {/* Sección 1 — Hero Principal Enterprise (Harvey AI + Stripe + Lexis+ AI) */}
+      {/* Sección 1 — Hero Principal Enterprise con Imagen Oficial de Bienvenida */}
       <div className="relative min-h-[560px] lg:min-h-[620px] flex items-center bg-[#05070F] text-[#F8FAFC]">
-        {!heroImgFailed && (
-          <img
-            src={ARCHITECTURAL_MEDIA.palacioJusticia}
-            alt="Palacio de Justicia de la República del Paraguay en Asunción"
-            referrerPolicy="no-referrer"
-            onError={() => setHeroImgFailed(true)}
-            className="absolute inset-0 w-full h-full object-cover object-center opacity-35"
-          />
-        )}
-
-        {/* Measured obsidian + navy enterprise gradient scrims */}
+        {/* Atmospheric obsidian & subtle gold ambient lighting */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#05070F] via-[#05070F]/92 to-[#0B1020]/82"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#05070F] via-transparent to-[#05070F]/65"
+          className="absolute inset-0 bg-[radial-gradient(circle_at_78%_30%,rgba(214,178,94,0.14),transparent_52%),radial-gradient(circle_at_15%_80%,rgba(47,95,255,0.10),transparent_48%)]"
         />
 
-        <div className="relative z-10 mx-auto max-w-[1280px] w-full px-5 sm:px-8 lg:px-10 py-14 lg:py-20">
+        <div className="relative z-10 mx-auto max-w-[1280px] w-full px-5 sm:px-8 lg:px-10 py-12 lg:py-16">
           <div className="grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
             {/* Left: Editorial Headline & 2 Primary CTAs */}
             <div className="lg:col-span-7">
               <p className="text-xs font-mono-tech uppercase tracking-[0.2em] text-[#E7C878] mb-4">
-                LEXPY · Legal Intelligence Platform · Paraguay
+                LexIAParaguay · Legal Intelligence Platform · Paraguay
               </p>
 
               <h1
@@ -153,70 +139,101 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               </div>
             </div>
 
-            {/* Right: Floating Harvey AI-style Interactive Consultation Mockup */}
+            {/* Right: Imagen Oficial de Bienvenida + Vista Interactiva LEXIA AI */}
             <div className="lg:col-span-5">
-              <div className="rounded-[24px] bg-[#0B1020]/95 border border-white/15 shadow-2xl p-5 sm:p-6 backdrop-blur-md space-y-4">
-                <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3.5">
-                  <div className="flex items-center gap-2 text-xs font-mono-tech text-[#E7C878]">
-                    <Scale className="w-4 h-4" aria-hidden="true" />
-                    <span>LEXIA AI · Vista de Consulta</span>
+              <div className="rounded-[24px] bg-[#0B1020]/95 border border-[#D6B25E]/30 shadow-2xl overflow-hidden backdrop-blur-md">
+                {/* Official Welcome Emblem Header */}
+                <div className="bg-[#05070F] border-b border-white/10 p-4 sm:p-5 flex items-center gap-4">
+                  <div className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 rounded-2xl overflow-hidden border border-[#D6B25E]/40 bg-[#05070F] flex items-center justify-center shadow-lg">
+                    {!heroImgFailed ? (
+                      <img
+                        src={OFFICIAL_LOGOS.official}
+                        alt="LexIAParaguay · Inteligencia Jurídica — Imagen oficial de bienvenida"
+                        referrerPolicy="no-referrer"
+                        onError={() => setHeroImgFailed(true)}
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <Scale className="w-10 h-10 text-[#D6B25E]" aria-hidden="true" />
+                    )}
                   </div>
-                  <div className="flex items-center gap-1">
-                    {HERO_MOCKUP_SAMPLES.map((s, idx) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => setSampleIdx(idx)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
-                          sampleIdx === idx
-                            ? 'bg-[#4F7CFF] text-white'
-                            : 'text-[#94A3B8] hover:text-white hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        {s.materia}
-                      </button>
-                    ))}
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-mono-tech uppercase tracking-[0.18em] text-[#E7C878]">
+                      Bienvenida Oficial
+                    </p>
+                    <h2 className="font-serif-display text-lg sm:text-xl font-semibold text-white mt-0.5 leading-snug">
+                      LexIAParaguay
+                    </h2>
+                    <p className="text-xs text-[#CBD5E1] mt-1 leading-relaxed">
+                      Inteligencia Jurídica · Sistema Operativo Legal para la República del Paraguay
+                    </p>
                   </div>
                 </div>
 
-                {/* User Query */}
-                <div className="rounded-xl bg-[#111827] border border-white/10 p-3.5">
-                  <div className="text-[11px] font-mono-tech uppercase tracking-wider text-[#94A3B8] mb-1">
-                    Consulta del profesional · {activeSample.materia}
+                {/* Interactive Consultation Mockup */}
+                <div className="p-5 sm:p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
+                    <div className="flex items-center gap-2 text-xs font-mono-tech text-[#E7C878]">
+                      <Scale className="w-4 h-4" aria-hidden="true" />
+                      <span>LEXIA AI · Vista de Consulta</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {HERO_MOCKUP_SAMPLES.map((s, idx) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => setSampleIdx(idx)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                            sampleIdx === idx
+                              ? 'bg-[#4F7CFF] text-white'
+                              : 'text-[#94A3B8] hover:text-white hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          {s.materia}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <p className="text-xs sm:text-sm text-[#F8FAFC] leading-relaxed">
-                    {activeSample.prompt}
-                  </p>
-                </div>
 
-                {/* Structured AI Response Preview */}
-                <div className="rounded-xl bg-white/[0.03] border border-[#D6B25E]/30 p-4 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tech">
-                    <span className="text-[#E7C878]">Fundamento normativo verificado</span>
-                    <span className="text-[#94A3B8]">{activeSample.portal}</span>
+                  {/* User Query */}
+                  <div className="rounded-xl bg-[#111827] border border-white/10 p-3.5">
+                    <div className="text-[11px] font-mono-tech uppercase tracking-wider text-[#94A3B8] mb-1">
+                      Consulta del profesional · {activeSample.materia}
+                    </div>
+                    <p className="text-xs sm:text-sm text-[#F8FAFC] leading-relaxed">
+                      {activeSample.prompt}
+                    </p>
                   </div>
-                  <div className="text-xs font-semibold text-white">{activeSample.fuente}</div>
-                  <p className="text-xs text-[#CBD5E1] leading-relaxed">{activeSample.summary}</p>
-                </div>
 
-                <div className="flex items-center justify-between gap-3 pt-1">
-                  <span className="text-[11px] font-mono-tech text-[#94A3B8]">
-                    RAG Paraguayo · Fuentes BACN / CSJ
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onOpenChatWithQuery) {
-                        onOpenChatWithQuery(activeSample.prompt, activeSample.materia);
-                      } else {
-                        onPlatformAction('lexia_ai');
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E7C878] hover:text-white transition-colors cursor-pointer"
-                  >
-                    <span>Probar en LEXIA AI</span>
-                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
+                  {/* Structured AI Response Preview */}
+                  <div className="rounded-xl bg-white/[0.03] border border-[#D6B25E]/30 p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tech">
+                      <span className="text-[#E7C878]">Fundamento normativo verificado</span>
+                      <span className="text-[#94A3B8]">{activeSample.portal}</span>
+                    </div>
+                    <div className="text-xs font-semibold text-white">{activeSample.fuente}</div>
+                    <p className="text-xs text-[#CBD5E1] leading-relaxed">{activeSample.summary}</p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <span className="text-[11px] font-mono-tech text-[#94A3B8]">
+                      RAG Paraguayo · Fuentes BACN / CSJ
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onOpenChatWithQuery) {
+                          onOpenChatWithQuery(activeSample.prompt, activeSample.materia);
+                        } else {
+                          onPlatformAction('lexia_ai');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E7C878] hover:text-white transition-colors cursor-pointer"
+                    >
+                      <span>Probar en LEXIA AI</span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

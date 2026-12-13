@@ -43,11 +43,11 @@ interface PlazoConfig {
 
 const PLAZOS_MAP: Record<PlazoType, PlazoConfig> = {
   habiles_3: { label: '3 días hábiles (Reposición / Aclaratoria)', tipo: 'habiles', valor: 3, articuloReferencia: 'Art. 390 CPC' },
-  habiles_5: { label: '5 días hábiles (Apelación ordinaria)', tipo: 'habiles', valor: 5, articuloReferencia: 'Art. 396 CPC' },
+  habiles_5: { label: '5 días hábiles (Apelación / Excepciones juicio ejecutivo)', tipo: 'habiles', valor: 5, articuloReferencia: 'Arts. 396 y 451 CPC' },
   habiles_6: { label: '6 días hábiles (Contestación de incidentes / excepciones)', tipo: 'habiles', valor: 6, articuloReferencia: 'Art. 182 CPC' },
-  habiles_9: { label: '9 días hábiles (Contestación demanda ordinaria)', tipo: 'habiles', valor: 9, articuloReferencia: 'Art. 215 CPC' },
+  habiles_9: { label: '9 días hábiles (Juicio de menor cuantía / Traslados especiales)', tipo: 'habiles', valor: 9, articuloReferencia: 'CPC Paraguayo' },
   habiles_15: { label: '15 días hábiles (Expresión de agravios 2da Instancia)', tipo: 'habiles', valor: 15, articuloReferencia: 'Art. 418 CPC' },
-  habiles_18: { label: '18 días hábiles (Plazo extraordinario)', tipo: 'habiles', valor: 18, articuloReferencia: 'Acordada CSJ' },
+  habiles_18: { label: '18 días hábiles (Contestación demanda ordinaria)', tipo: 'habiles', valor: 18, articuloReferencia: 'Art. 215 CPC' },
   habiles_30: { label: '30 días hábiles (Término ordinario de prueba)', tipo: 'habiles', valor: 30, articuloReferencia: 'Art. 253 CPC' },
   horas_24: { label: '24 horas (Medidas cautelares urgentes)', tipo: 'horas', valor: 24, articuloReferencia: 'Art. 693 CPC' },
   horas_48: { label: '48 horas (Amparo constitucional / Vistas)', tipo: 'horas', valor: 48, articuloReferencia: 'Art. 570 CPC / Art. 134 CN' },
@@ -56,18 +56,45 @@ const PLAZOS_MAP: Record<PlazoType, PlazoConfig> = {
   corridos_30: { label: '30 días corridos (Plazo de caducidad)', tipo: 'corridos', valor: 30, articuloReferencia: 'Art. 172 CPC' },
 };
 
+const ASUNCION_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Asuncion',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+function getAsuncionDateKey(date: Date = new Date()): string {
+  const parts = ASUNCION_PARTS_FORMATTER.formatToParts(date);
+  const y = parts.find((p) => p.type === 'year')?.value || '2026';
+  const m = parts.find((p) => p.type === 'month')?.value || '01';
+  const d = parts.find((p) => p.type === 'day')?.value || '01';
+  return `${y}-${m}-${d}`;
+}
+
+function buildAsuncionDate(year: number, month: number, day: number, hour: number, minute: number): Date {
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0);
+  const parts = ASUNCION_PARTS_FORMATTER.formatToParts(new Date(utcGuess));
+  const aY = Number(parts.find((p) => p.type === 'year')?.value || year);
+  const aM = Number(parts.find((p) => p.type === 'month')?.value || month);
+  const aD = Number(parts.find((p) => p.type === 'day')?.value || day);
+  const rawHour = Number(parts.find((p) => p.type === 'hour')?.value || hour);
+  const aH = rawHour === 24 ? 0 : rawHour;
+  const aMin = Number(parts.find((p) => p.type === 'minute')?.value || minute);
+  const asuncionAsUtc = Date.UTC(aY, aM - 1, aD, aH, aMin, 0);
+  const offsetMs = asuncionAsUtc - utcGuess;
+  return new Date(utcGuess - offsetMs);
+}
+
 export const CalculadoraPlazos2026: React.FC = () => {
   const { timeStr, dateStr } = useParaguayClock();
 
-  const [fechaInicio, setFechaInicio] = useState(() => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  });
+  const [fechaInicio, setFechaInicio] = useState(() => getAsuncionDateKey());
 
-  const [tipoPlazo, setTipoPlazo] = useState<PlazoType>('habiles_9');
+  const [tipoPlazo, setTipoPlazo] = useState<PlazoType>('habiles_18');
   const [horaNotificacion, setHoraNotificacion] = useState('12:00');
   const [nowMinute, setNowMinute] = useState(Date.now());
 
@@ -81,46 +108,61 @@ export const CalculadoraPlazos2026: React.FC = () => {
   const calculo = useMemo(() => {
     if (!fechaInicio) return null;
 
-    const config = PLAZOS_MAP[tipoPlazo];
-    const [y, m, d] = fechaInicio.split('-').map(Number);
-    const start = new Date(y, m - 1, d, 8, 0, 0);
+    const parsedParts = fechaInicio.split('-').map(Number);
+    if (parsedParts.length !== 3 || parsedParts.some((n) => !Number.isFinite(n))) return null;
+    const [y, m, d] = parsedParts;
 
-    const toLocalDateKey = (date: Date) => {
-      const yy = date.getFullYear();
-      const mm = String(date.getMonth() + 1).padStart(2, '0');
-      const dd = String(date.getDate()).padStart(2, '0');
+    const config = PLAZOS_MAP[tipoPlazo];
+
+    const toUtcDateKey = (date: Date) => {
+      const yy = date.getUTCFullYear();
+      const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+      const dd = String(date.getUTCDate()).padStart(2, '0');
       return `${yy}-${mm}-${dd}`;
     };
 
     const isHabil = (date: Date) => {
-      const day = date.getDay();
+      const day = date.getUTCDay();
       if (day === 0 || day === 6) return false;
-      const dateKey = toLocalDateKey(date);
+      const dateKey = toUtcDateKey(date);
       if (FERIADOS_SET.has(dateKey)) return false;
       return true;
     };
 
-    let deadlineDate = new Date(start);
+    let deadlineDate: Date;
     const feriadosIntermedios: { fecha: string; nombre: string }[] = [];
 
     if (config.tipo === 'horas') {
-      const [nh, nm] = horaNotificacion.split(':').map(Number);
-      deadlineDate = new Date(y, m - 1, d, nh, nm, 0);
-      deadlineDate.setHours(deadlineDate.getHours() + config.valor);
+      const [rawNh, rawNm] = horaNotificacion.split(':').map(Number);
+      const nh = Number.isFinite(rawNh) ? rawNh : 12;
+      const nm = Number.isFinite(rawNm) ? rawNm : 0;
+      const baseDate = buildAsuncionDate(y, m, d, nh, nm);
+      deadlineDate = new Date(baseDate.getTime() + config.valor * 60 * 60 * 1000);
     } else if (config.tipo === 'corridos') {
-      deadlineDate.setDate(deadlineDate.getDate() + 1);
-      deadlineDate.setDate(deadlineDate.getDate() + (config.valor - 1));
-      deadlineDate.setHours(18, 0, 0, 0);
-      while (!isHabil(deadlineDate)) {
-        deadlineDate.setDate(deadlineDate.getDate() + 1);
+      const cursor = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+      cursor.setUTCDate(cursor.getUTCDate() + config.valor);
+      while (!isHabil(cursor)) {
+        const dateKey = toUtcDateKey(cursor);
+        const feriadoMatch = FERIADOS_PARAGUAY_2026.find((f) => f.fecha === dateKey);
+        if (feriadoMatch && !feriadosIntermedios.some((f) => f.fecha === dateKey)) {
+          feriadosIntermedios.push(feriadoMatch);
+        }
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
       }
+      deadlineDate = buildAsuncionDate(
+        cursor.getUTCFullYear(),
+        cursor.getUTCMonth() + 1,
+        cursor.getUTCDate(),
+        18,
+        0
+      );
     } else {
       let diasContados = 0;
-      const curr = new Date(start);
-      curr.setDate(curr.getDate() + 1);
+      const curr = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+      curr.setUTCDate(curr.getUTCDate() + 1);
 
       while (diasContados < config.valor) {
-        const dateKey = toLocalDateKey(curr);
+        const dateKey = toUtcDateKey(curr);
         if (isHabil(curr)) {
           diasContados++;
         } else {
@@ -131,12 +173,17 @@ export const CalculadoraPlazos2026: React.FC = () => {
         }
 
         if (diasContados < config.valor) {
-          curr.setDate(curr.getDate() + 1);
+          curr.setUTCDate(curr.getUTCDate() + 1);
         }
       }
 
-      deadlineDate = new Date(curr);
-      deadlineDate.setHours(18, 0, 0, 0);
+      deadlineDate = buildAsuncionDate(
+        curr.getUTCFullYear(),
+        curr.getUTCMonth() + 1,
+        curr.getUTCDate(),
+        18,
+        0
+      );
     }
 
     const diffMs = deadlineDate.getTime() - nowMinute;
@@ -188,16 +235,15 @@ export const CalculadoraPlazos2026: React.FC = () => {
 
   const handleAddToCalendar = () => {
     if (!calculo) return;
-    const { deadlineDate, config } = calculo;
+    const { deadlineDate, deadlineTimeFormatted, config } = calculo;
     const title = `Vencimiento Judicial: ${config.label}`;
-    const desc = `Vencimiento calculado según Art. 148 del Código Procesal Civil Paraguayo por LexIAParaguay. Hora límite: 18:00 hs. Ref: ${config.articuloReferencia}`;
+    const desc = `Vencimiento calculado según Art. 148 del Código Procesal Civil Paraguayo por LexIAParaguay. Hora límite PY: ${deadlineTimeFormatted} hs. Ref: ${config.articuloReferencia}`;
 
-    const pad = (n: number) => (n < 10 ? '0' + n : n);
-    const icsDate =
-      deadlineDate.getFullYear().toString() +
-      pad(deadlineDate.getMonth() + 1) +
-      pad(deadlineDate.getDate()) +
-      'T180000Z';
+    const formatIcsUtc = (date: Date) =>
+      date.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+
+    const icsStart = formatIcsUtc(deadlineDate);
+    const icsEnd = formatIcsUtc(new Date(deadlineDate.getTime() + 60 * 60 * 1000));
 
     const icsContent = [
       'BEGIN:VCALENDAR',
@@ -206,8 +252,8 @@ export const CalculadoraPlazos2026: React.FC = () => {
       'BEGIN:VEVENT',
       `SUMMARY:${title}`,
       `DESCRIPTION:${desc}`,
-      `DTSTART:${icsDate}`,
-      `DTEND:${icsDate}`,
+      `DTSTART:${icsStart}`,
+      `DTEND:${icsEnd}`,
       'STATUS:CONFIRMED',
       'END:VEVENT',
       'END:VCALENDAR',

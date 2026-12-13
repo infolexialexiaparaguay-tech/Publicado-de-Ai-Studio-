@@ -143,7 +143,7 @@ function mapSpecialtyToMateria(specialtyName: string): string {
   if (lower.includes('administrativo')) return 'Contencioso Administrativo';
   if (lower.includes('electoral')) return 'Electoral';
   if (lower.includes('constitucional')) return 'Constitucional';
-  if (lower.includes('niñez')) return 'Niñez y Adolescencia';
+  if (lower.includes('niñez')) return 'Niñez';
   return 'Civil';
 }
 
@@ -270,7 +270,7 @@ export default function ExistingAppWorkspace({
     );
   };
 
-  const logoSrc = theme === 'dark' ? OFFICIAL_LOGOS.dark : OFFICIAL_LOGOS.light;
+  const logoSrc = OFFICIAL_LOGOS.official;
 
   return (
     <div
@@ -296,19 +296,19 @@ export default function ExistingAppWorkspace({
               onClick={() => navigateTo('dashboard')}
               className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5FFF] rounded-xl"
             >
-              <div className="h-10 w-10 rounded-xl overflow-hidden border border-[var(--border)] bg-white dark:bg-[#05070F] shrink-0 flex items-center justify-center p-0.5">
+              <div className="h-10 w-10 rounded-xl overflow-hidden border border-[#D6B25E]/35 bg-[#05070F] shrink-0 flex items-center justify-center p-0.5">
                 <img
                   src={logoSrc}
-                  alt="LEXPY · LexIAParaguay"
+                  alt="LexIAParaguay"
                   className="h-full w-full object-contain"
                 />
               </div>
               <div className="leading-none">
                 <span className="font-serif-display text-lg sm:text-xl font-semibold tracking-tight text-[var(--text)] block">
-                  LEXPY
+                  LexIAParaguay
                 </span>
                 <span className="hidden sm:block text-[10px] font-mono-tech uppercase tracking-widest text-[var(--text-3)] mt-0.5">
-                  LexIAParaguay
+                  Inteligencia Jurídica
                 </span>
               </div>
             </button>
@@ -393,11 +393,11 @@ export default function ExistingAppWorkspace({
             <div>
               <div className="flex items-center justify-between border-b border-[var(--border)] pb-3.5 mb-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="h-9 w-9 rounded-lg overflow-hidden border border-[var(--border)] bg-white dark:bg-[#05070F] p-0.5">
-                    <img src={logoSrc} alt="LEXPY" className="h-full w-full object-contain" />
+                  <div className="h-9 w-9 rounded-lg overflow-hidden border border-[#D6B25E]/35 bg-[#05070F] p-0.5">
+                    <img src={logoSrc} alt="LexIAParaguay" className="h-full w-full object-contain" />
                   </div>
                   <span className="font-serif-display text-lg font-semibold text-[var(--text)]">
-                    LEXPY Ecosistema
+                    LexIAParaguay
                   </span>
                 </div>
                 <button

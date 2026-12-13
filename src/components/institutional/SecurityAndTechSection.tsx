@@ -50,7 +50,7 @@ export const SecurityAndTechSection: React.FC = () => {
                 correspondientes.
               </p>
               <p className="mt-3 pt-3 border-t border-white/10 text-xs text-[#94A3B8]">
-                LEXIAPARAGUAY adopta controles técnicos verificables de seguridad aplicativa y no
+                LexIAParaguay adopta controles técnicos verificables de seguridad aplicativa y no
                 declara certificaciones externas que no hayan sido formalmente auditadas.
               </p>
             </div>

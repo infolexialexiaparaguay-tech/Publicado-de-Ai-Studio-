@@ -32,7 +32,7 @@ export const AccesoUsuarioModal: React.FC<AuthModalProps> = ({
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const logoSrc = theme === 'dark' ? OFFICIAL_LOGOS.dark : OFFICIAL_LOGOS.light;
+  const logoSrc = OFFICIAL_LOGOS.official;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,10 +114,10 @@ export const AccesoUsuarioModal: React.FC<AuthModalProps> = ({
 
         <div className="text-center mb-6">
           <div className="flex items-center justify-center mb-3">
-            <div className="h-16 w-16 rounded-2xl overflow-hidden border border-[var(--border)] bg-white dark:bg-[#05070F] p-1 shadow-sm">
+            <div className="h-20 w-20 rounded-2xl overflow-hidden border border-[#D6B25E]/40 bg-[#05070F] p-1 shadow-md">
               <img
                 src={logoSrc}
-                alt="LEXPY · LexIAParaguay"
+                alt="LexIAParaguay"
                 className="h-full w-full object-contain"
               />
             </div>

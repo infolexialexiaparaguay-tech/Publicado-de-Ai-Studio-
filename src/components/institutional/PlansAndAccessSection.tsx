@@ -156,7 +156,7 @@ export const PlansAndAccessSection: React.FC<PlansAndAccessSectionProps> = ({
           <div className="max-w-2xl">
             <div className="flex items-center gap-2 text-xs font-mono-tech uppercase tracking-wider text-[#E7C878] mb-2">
               <Layers className="w-4 h-4" aria-hidden="true" />
-              <span>Plataforma Unificada LEXPY · LexIAParaguay</span>
+              <span>Plataforma Unificada LexIAParaguay</span>
             </div>
             <h3 className="font-serif-display text-2xl sm:text-3xl font-semibold text-white">
               Sitio institucional y espacio jurídico integrados en un mismo entorno

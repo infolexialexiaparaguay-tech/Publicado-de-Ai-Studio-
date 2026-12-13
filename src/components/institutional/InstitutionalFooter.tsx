@@ -102,7 +102,7 @@ export const InstitutionalFooter: React.FC<InstitutionalFooterProps> = ({
   const whatsappMessage = encodeURIComponent(
     `Hola LexIAParaguay, me pongo en contacto desde la plataforma oficial. Hora de consulta: ${timeStr} (${dateStr}).`
   );
-  const logoSrc = theme === 'dark' ? OFFICIAL_LOGOS.dark : OFFICIAL_LOGOS.light;
+  const logoSrc = OFFICIAL_LOGOS.official;
 
   return (
     <footer
@@ -111,22 +111,22 @@ export const InstitutionalFooter: React.FC<InstitutionalFooterProps> = ({
     >
       <div className="mx-auto max-w-[1440px] px-5 sm:px-8 py-14">
         <div className="grid sm:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-10">
-          {/* Identity & Official Dual-Theme Logo */}
+          {/* Identity & Official Logo */}
           <div className="lg:col-span-4 space-y-4">
             <div className="flex items-center gap-3">
-              <div className="h-12 w-12 rounded-xl overflow-hidden border border-[var(--border)] bg-white dark:bg-[#05070F] shrink-0 flex items-center justify-center p-0.5">
+              <div className="h-14 w-14 rounded-xl overflow-hidden border border-[#D6B25E]/35 bg-[#05070F] shrink-0 flex items-center justify-center p-0.5">
                 <img
                   src={logoSrc}
-                  alt="LEXPY · LexIAParaguay"
+                  alt="LexIAParaguay"
                   className="h-full w-full object-contain"
                 />
               </div>
               <div>
                 <div className="font-serif-display text-xl font-semibold text-[var(--text)] tracking-tight leading-none">
-                  LEXPY
+                  {SITE_CONFIG.brandName}
                 </div>
                 <div className="text-[11px] font-mono-tech uppercase tracking-wider text-[var(--text-3)] mt-1">
-                  {SITE_CONFIG.brandName}
+                  Inteligencia Jurídica
                 </div>
               </div>
             </div>
@@ -326,8 +326,8 @@ export const InstitutionalFooter: React.FC<InstitutionalFooterProps> = ({
 
         <div className="mt-10 pt-6 border-t border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-[var(--text-3)]">
           <p>
-            © {new Date().getFullYear()} LEXPY · {SITE_CONFIG.brandName}. Legal Intelligence
-            Platform · Asunción, República del Paraguay.
+            © {new Date().getFullYear()} {SITE_CONFIG.brandName}. Legal Intelligence Platform ·
+            Asunción, República del Paraguay.
           </p>
           <div className="flex items-center gap-5">
             <button

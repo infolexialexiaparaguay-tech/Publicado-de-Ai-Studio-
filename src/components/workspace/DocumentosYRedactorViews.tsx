@@ -130,6 +130,8 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
       }
     } catch {
       setFileNotice('No se pudo leer el archivo seleccionado en el navegador.');
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -566,7 +568,7 @@ III. PETITORIO / CLÁUSULAS FINALES:
   };
 
   const handleCopy = () => {
-    navigator.clipboard?.writeText(structuredPreview);
+    navigator.clipboard?.writeText(structuredPreview).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

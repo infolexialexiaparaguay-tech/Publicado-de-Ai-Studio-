@@ -56,7 +56,12 @@ export const ContactRealtimeSection: React.FC<ContactModalProps> = () => {
 
   const [whatsappValid, setWhatsappValid] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
-  const [toast, setToast] = useState<{ show: boolean; msg: string; timestamp: string } | null>(null);
+  const [toast, setToast] = useState<{
+    show: boolean;
+    isError?: boolean;
+    msg: string;
+    timestamp: string;
+  } | null>(null);
 
   const validateParaguayPhone = (val: string): boolean => {
     const clean = val.replace(/[\s\-\(\)]/g, '');
@@ -92,17 +97,21 @@ export const ContactRealtimeSection: React.FC<ContactModalProps> = () => {
     };
 
     try {
-      await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.leadWebhook), {
+      const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.leadWebhook), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(leadPayload),
       });
-    } catch (err) {
-      console.warn('Webhook dispatch caught:', err);
-    } finally {
-      setLoading(false);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          data?.error || `No se pudo registrar la solicitud (HTTP ${res.status}).`
+        );
+      }
+
       setToast({
         show: true,
+        isError: false,
         msg: `Solicitud registrada correctamente. Contacto asignado al WhatsApp ${form.whatsapp}.`,
         timestamp: `${timeStr} - ${dateStr}`,
       });
@@ -114,7 +123,18 @@ export const ContactRealtimeSection: React.FC<ContactModalProps> = () => {
         area: 'Civil y Comercial',
       });
       setWhatsappValid(null);
-
+    } catch (err: unknown) {
+      setToast({
+        show: true,
+        isError: true,
+        msg:
+          err instanceof Error
+            ? `${err.message} Puedes escribirnos directamente por WhatsApp.`
+            : 'No se pudo conectar con el servidor. Puedes escribirnos directamente por WhatsApp.',
+        timestamp: `${timeStr} - ${dateStr}`,
+      });
+    } finally {
+      setLoading(false);
       setTimeout(() => {
         setToast(null);
       }, 7000);
@@ -266,10 +286,23 @@ export const ContactRealtimeSection: React.FC<ContactModalProps> = () => {
       </form>
 
       {toast?.show && (
-        <div className="mt-4 p-4 rounded-2xl bg-[#05070F] text-white border border-[#D6B25E]/30 flex items-start gap-3">
-          <Check className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" aria-hidden="true" />
+        <div
+          className={`mt-4 p-4 rounded-2xl bg-[#05070F] text-white border flex items-start gap-3 ${
+            toast.isError ? 'border-amber-500/50' : 'border-[#D6B25E]/30'
+          }`}
+        >
+          <Check
+            className={`w-5 h-5 shrink-0 mt-0.5 ${
+              toast.isError ? 'text-amber-300' : 'text-emerald-300'
+            }`}
+            aria-hidden="true"
+          />
           <div className="flex-1 text-xs sm:text-sm">
-            <div className="font-semibold mb-0.5">Solicitud registrada en el sistema</div>
+            <div className="font-semibold mb-0.5">
+              {toast.isError
+                ? 'No se pudo registrar automáticamente'
+                : 'Solicitud registrada en el sistema'}
+            </div>
             <p className="text-[#CBD5E1]">{toast.msg}</p>
             <div className="text-[11px] text-[#E7C878] mt-1 font-mono-tech">
               Registro oficial: {toast.timestamp} (Hora Oficial Paraguay)

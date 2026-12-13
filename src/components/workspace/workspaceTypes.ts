@@ -21,6 +21,9 @@ export interface ChatMessage {
   materia?: string;
   modelUsed?: string;
   ragTrace?: RagTraceInfo;
+  timingMs?: number;
+  complexityLevel?: 'estándar' | 'compleja' | 'alta_complejidad';
+  interrupted?: boolean;
   isError?: boolean;
 }
 

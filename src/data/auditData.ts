@@ -29,8 +29,8 @@ export interface AuditChangeRecord {
 }
 
 export const AUDIT_METADATA = {
-  plataforma: 'LEXIAPARAGUAY (LexIA PY)',
-  versionDoc: '2026.12-audit-r2',
+  plataforma: 'LexIAParaguay',
+  versionDoc: '2026.12-audit-r3',
   urlCompartidaCloudRun:
     'https://ais-pre-yyel7kssjlm6i47bnljg2e-230709042813.us-east1.run.app',
   urlDesarrolloCloudRun:
@@ -91,9 +91,9 @@ export const AUDIT_MODEL_INVENTORY = [
 
 export const AUDIT_ARCHITECTURE_LAYERS = [
   {
-    capa: 'Capa 1 · Presentación Unificada + Streaming Incremental (SPA React 19)',
+    capa: 'Capa 1 · Presentación Unificada + Progreso y Streaming SSE en Tiempo Real (SPA React 19)',
     detalle:
-      'Fusiona el portal institucional con el espacio operativo jurídico y consume Server-Sent Events (/api/chat/stream) con lectura incremental en tiempo real, temporizadores de progreso y respaldo automático a JSON (/api/chat).',
+      'Fusiona el portal institucional con el espacio operativo jurídico y consume Server-Sent Events (/api/chat/stream) con panel de 4 etapas en vivo (Contexto, Fuentes RAG, Análisis IA y Redacción en vivo), barra de progreso, heartbeats de razonamiento, vista previa inmediata de ragTrace, conteo de palabras/caracteres, botón Detener (AbortController) y respaldo automático a JSON (/api/chat).',
   },
   {
     capa: 'Capa 2 · Capa de Persistencia Abstracta (Local Fallback + Supabase Cloud Sync)',
@@ -164,11 +164,11 @@ export const AUDIT_COMPONENTS: Array<{
 
 export const AUDIT_DECISION_FLOW = [
   '1. Entrada de usuario: selecciona fuero/materia (14 áreas PY), modo (Fast / Pro / Research), expediente opcional y/o documento adjunto.',
-  '2. Rate Limiting y Validación (Express): aiRateLimiter limita a 25 req/min por IP; valida arreglo messages no vacío y existencia de GEMINI_API_KEY en servidor.',
+  '2. Rate Limiting y Validación (Express): aiRateLimiter limita a 25 req/min por IP; valida arreglo messages no vacío, presencia de GEMINI_API_KEY y evalúa complejidad (estándar / compleja / alta_complejidad).',
   '3. Recuperación Normativa (Motor RAG Híbrido): retrieveNormativeContext puntúa artículos vigentes de normativeIndex.ts (13 códigos PY) y, si están configurados, consulta Supabase pgvector (gemini-embedding-2 + RPC) o FastAPI (/rag/retrieve).',
   '4. Construcción de perfil: Fast usa gemini-3.5-flash-lite (temperature: 0.2); Pro y Research usan gemini-4-hydrogen (ThinkingLevel LOW/HIGH; temperature omitida por SDK Gemini 4).',
-  '5. Streaming SSE o JSON: /api/chat/stream emite eventos status (rag/model), chunk incremental en vivo y done con citation + ragTrace; /api/chat responde JSON completo para compatibilidad e integraciones.',
-  '6. Degradación controlada: fallos de red o conectores externos pendientes degradan al índice curado local o devuelven códigos HTTP explícitos (400 / 429 / 502 / 503 / 500) sin filtrar claves.',
+  '5. Streaming SSE de 4 etapas o JSON: /api/chat/stream emite eventos status (context -> rag con ragTrace -> thinking con heartbeats -> streaming), chunk incremental con conteo de palabras/caracteres y done; /api/chat responde JSON completo para integraciones y compatibilidad.',
+  '6. Degradación controlada y cancelación: reintento/degradación ante 503 transitorio antes del primer chunk, cancelación limpia vía AbortController y cierre de conexión res.on(close), y códigos HTTP explícitos (400 / 429 / 502 / 503 / 500) sin filtrar claves.',
 ];
 
 export const AUDIT_KNOWN_ISSUES: AuditChangeRecord[] = [
@@ -207,6 +207,13 @@ export const AUDIT_KNOWN_ISSUES: AuditChangeRecord[] = [
       'Centralizado MODEL_MODE_PROFILES en server.ts (Fast: gemini-3.5-flash-lite temp 0.2; Pro/Análisis/Redactor: gemini-4-hydrogen ThinkingLevel.LOW; Research: ThinkingLevel.HIGH; temperatura omitida en Gemini 4 por especificación del SDK) y expuesto en /api/panel.',
     estado: 'Resuelto',
   },
+  {
+    fecha: '2026-12-13',
+    area: 'Progreso en tiempo real para consultas complejas, modo Research y cancelación SSE',
+    descripcion:
+      'Actualizado /api/chat/stream con clasificación de complejidad, 4 etapas en vivo (context, rag, thinking con heartbeats cada 1.8s y streaming), entrega temprana de ragTrace, conteo en vivo de palabras/caracteres, limpieza en res.on(close), corrección de modeOverride en consultas __RESEARCH__ y control Detener vía AbortController.',
+    estado: 'Resuelto',
+  },
 ];
 
 export const AUDIT_RECOMMENDATIONS = [
@@ -219,7 +226,7 @@ export const AUDIT_RECOMMENDATIONS = [
 export const AUDIT_VERIFICATION_GUIDE = [
   '1. En modo normal e incógnito, abrir la URL pública seguida de /audit (por ejemplo https://www.lexiapy.com/audit o la URL de Cloud Run propio). Confirmar carga directa HTTP 200 sin redirección a applet-auth-bridge.',
   '2. Verificar GET /api/health ({"status":"ok"}) y GET /api/panel para confirmar persistenceMode, streamingEnabled: true, rateLimitActive: true y estado de integraciones.',
-  '3. En LEXIA AI, enviar una consulta en modo Pro o Research y comprobar la aparición progresiva de texto por streaming SSE, el temporizador de etapa y la línea "Grounding: hybrid-local-lexical (...)".',
+  '3. En LEXIA AI, enviar una consulta compleja en modo Pro o Research y comprobar la barra de progreso en 4 etapas (Contexto -> Fuentes RAG -> Análisis IA -> Redacción en vivo), la vista previa temprana de normas recuperadas, el conteo de palabras y el botón Detener.',
   '4. En Seguridad e Integraciones, probar "Exportar respaldo JSON" y comprobar la descarga completa de expedientes, clientes, tareas, documentos y conversaciones.',
   '5. En este Centro de Auditoría (/audit), ejecutar los casos TC-01 a TC-08 con "Probar en vivo" y verificar HTTP 200 (HTTP 400 en TC-06) y cero alucinaciones en TC-08.',
 ];

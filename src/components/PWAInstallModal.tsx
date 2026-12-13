@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Copy, Download, Smartphone, X } from 'lucide-react';
+import { OFFICIAL_LOGOS } from '../data/institutionalContent';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 export const PWAInstallModal: React.FC = () => {
@@ -13,7 +14,7 @@ export const PWAInstallModal: React.FC = () => {
 
   const handleCopyLink = () => {
     const currentUrl = window.location.href;
-    navigator.clipboard?.writeText(currentUrl);
+    navigator.clipboard?.writeText(currentUrl).catch(() => {});
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2500);
   };
@@ -46,21 +47,30 @@ export const PWAInstallModal: React.FC = () => {
           aria-labelledby="pwa-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs"
         >
-          <div className="relative w-full max-w-md lex-card rounded-[24px] text-[var(--text)] p-6">
-            <div className="flex justify-between items-start border-b border-[var(--border)] pb-4 mb-4">
-              <div>
-                <p className="text-[11px] font-mono-tech uppercase tracking-wider lex-gold-text">
-                  Aplicación Instalable · Web / Android / iOS
-                </p>
-                <h3 id="pwa-modal-title" className="font-serif-display text-2xl font-semibold mt-1">
-                  Instalar LEXPY · LexIAParaguay
-                </h3>
+          <div className="relative w-full max-w-md lex-card rounded-[24px] text-[var(--text)] p-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-start gap-3 border-b border-[var(--border)] pb-4 mb-4">
+              <div className="flex items-center gap-3.5">
+                <div className="h-14 w-14 rounded-2xl overflow-hidden border border-[#D6B25E]/40 bg-[#05070F] p-0.5 shrink-0 shadow-sm">
+                  <img
+                    src={OFFICIAL_LOGOS.official}
+                    alt="Ícono oficial de escritorio LexIAParaguay"
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+                <div>
+                  <p className="text-[11px] font-mono-tech uppercase tracking-wider lex-gold-text">
+                    Escritorio · Android · iOS
+                  </p>
+                  <h3 id="pwa-modal-title" className="font-serif-display text-xl sm:text-2xl font-semibold mt-0.5">
+                    Instalar LexIAParaguay
+                  </h3>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
                 aria-label="Cerrar instrucciones de instalación"
-                className="w-9 h-9 rounded-xl border border-[var(--border)] flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] cursor-pointer"
+                className="w-9 h-9 rounded-xl border border-[var(--border)] flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -85,6 +95,22 @@ export const PWAInstallModal: React.FC = () => {
             <div className="space-y-3 text-xs leading-relaxed text-[var(--text-2)]">
               <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)]">
                 <div className="font-semibold text-[var(--text)] mb-1">
+                  En Escritorio (Windows, macOS o Linux — Chrome / Edge)
+                </div>
+                <ol className="list-decimal list-inside space-y-1">
+                  <li>
+                    Haz clic en el ícono de <strong>Instalar aplicación</strong> en la barra de
+                    direcciones o abre el menú del navegador.
+                  </li>
+                  <li>
+                    Elige <strong>Instalar LexIAParaguay</strong> para crear el acceso directo con
+                    el emblema oficial en tu escritorio.
+                  </li>
+                </ol>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)]">
+                <div className="font-semibold text-[var(--text)] mb-1">
                   En Android (Chrome, Edge o Brave)
                 </div>
                 <ol className="list-decimal list-inside space-y-1">
@@ -93,7 +119,6 @@ export const PWAInstallModal: React.FC = () => {
                     Selecciona <strong>Instalar aplicación</strong> o{' '}
                     <strong>Agregar a la pantalla principal</strong>.
                   </li>
-                  <li>Accede al ícono de LEXPY directamente desde tu dispositivo.</li>
                 </ol>
               </div>
 

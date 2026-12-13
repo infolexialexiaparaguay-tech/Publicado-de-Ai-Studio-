@@ -15,11 +15,13 @@ export const ARCHITECTURAL_MEDIA = {
   despachoTecnologia: despachoTecnologiaImg,
 } as const;
 
+const OFFICIAL_APP_IMAGE =
+  '/assets/aistudio/Meta_AI_AQNuvHXQBm0YaEupXcPh52oAD787of2Wf_gz81EjbhSyaSCarz711G0yEgeq-yzQq-1Qf1hjNCR4tVcM7ZSBm5et_20261211_002412_67a0eb12.jpg';
+
 export const OFFICIAL_LOGOS = {
-  light:
-    '/assets/aistudio/Meta_AI_AQOzA-CrZMYdWFI7pJosAXpQzq3FsF8JgOKV2p33iGFDqIVEIG_SG2WW7jHoUlXeGvhizu1zgSpXODffQRhE_ZpB_20261211_002405_c06493ed.jpg',
-  dark:
-    '/assets/aistudio/Meta_AI_AQNuvHXQBm0YaEupXcPh52oAD787of2Wf_gz81EjbhSyaSCarz711G0yEgeq-yzQq-1Qf1hjNCR4tVcM7ZSBm5et_20261211_002412_67a0eb12.jpg',
+  official: OFFICIAL_APP_IMAGE,
+  light: OFFICIAL_APP_IMAGE,
+  dark: OFFICIAL_APP_IMAGE,
 } as const;
 
 export const HERO_PILLARS = [

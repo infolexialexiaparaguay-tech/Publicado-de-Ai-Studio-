@@ -11,7 +11,7 @@ interface PlatformActionProps {
 
 /**
  * Acción unificada de navegación interna hacia el espacio de trabajo jurídico
- * de LEXIAPARAGUAY. Todas las herramientas operan integradas en la misma plataforma.
+ * de LexIAParaguay. Todas las herramientas operan integradas en la misma plataforma.
  */
 export const PlatformAction: React.FC<PlatformActionProps> = ({
   intent,

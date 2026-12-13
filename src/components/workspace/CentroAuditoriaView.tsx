@@ -361,7 +361,7 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
           </div>
           <p className="text-xs text-[var(--text-3)]">
             Definido en <code className="font-mono-tech">SYSTEM_INSTRUCTION_BASE</code> dentro de{' '}
-            <code className="font-mono-tech">/server.ts</code> (líneas 31–53).
+            <code className="font-mono-tech">/server.ts</code> (líneas 153–241).
           </p>
           <pre className="p-4 rounded-2xl bg-[#05070F] text-[#CBD5E1] text-xs font-mono-tech whitespace-pre-wrap leading-relaxed border border-white/10 overflow-x-auto">
             {AUDIT_SYSTEM_PROMPT_SUMMARY}
@@ -379,7 +379,7 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
             08. Herramientas Integradas
           </h2>
           <ul className="space-y-2 text-xs text-[var(--text-2)] leading-relaxed">
-            <li>• <strong className="text-[var(--text)]">Chat LEXIA AI</strong>: 14 materias jurídicas, modos Fast/Pro/Research y memoria de causa.</li>
+            <li>• <strong className="text-[var(--text)]">Chat LEXIA AI</strong>: 14 materias jurídicas, modos Fast/Pro/Research, progreso en 4 etapas en tiempo real, streaming SSE y memoria de causa.</li>
             <li>• <strong className="text-[var(--text)]">Calculadora Procesal 2026</strong>: Arts. 148–150 CPC con calendario oficial de feriados CSJ.</li>
             <li>• <strong className="text-[var(--text)]">Calculadora Laboral PY</strong>: preaviso, indemnización, aguinaldo y vacaciones en Guaraníes.</li>
             <li>• <strong className="text-[var(--text)]">Visor Documental SHA-256</strong>: verificación criptográfica local + resumen/riesgos IA.</li>
@@ -457,7 +457,7 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
           <ul className="space-y-2 text-sm text-[var(--text-2)] leading-relaxed">
             <li>• <strong className="text-[var(--text)]">RAG activo vs. vectorial externo</strong>: el grounding real actual consulta el índice léxico curado en <code className="font-mono-tech">normativeIndex.ts</code> + contexto de expediente/documento. La recuperación semántica con <code className="font-mono-tech">pgvector</code> / Firecrawl / MCP se activa cuando existan credenciales configuradas.</li>
             <li>• <strong className="text-[var(--text)]">Persistencia híbrida</strong>: funciona en modo <code className="font-mono-tech">localStorage-fallback</code> con respaldo/restauración JSON inmediata y sincroniza automáticamente con Supabase en cuanto se definan <code className="font-mono-tech">SUPABASE_URL</code> y <code className="font-mono-tech">SUPABASE_ANON_KEY</code>.</li>
-            <li>• <strong className="text-[var(--text)]">Streaming SSE con fallback</strong>: el chat transmite en tiempo real vía <code className="font-mono-tech">/api/chat/stream</code> y degrada automáticamente a <code className="font-mono-tech">/api/chat</code> si un proxy intermedio bloquea SSE.</li>
+            <li>• <strong className="text-[var(--text)]">Streaming SSE con fallback y cancelación</strong>: el chat transmite en tiempo real vía <code className="font-mono-tech">/api/chat/stream</code> con heartbeats de razonamiento en consultas complejas, cancelación por <code className="font-mono-tech">AbortController</code> y degradación automática a <code className="font-mono-tech">/api/chat</code> si un proxy intermedio bloquea SSE.</li>
             <li>• <strong className="text-[var(--text)]">Naturaleza asistencial</strong>: no emite dictámenes vinculantes ni reemplaza firma profesional o verificación ante <code className="font-mono-tech">bacn.gov.py</code>, <code className="font-mono-tech">pj.gov.py</code> y <code className="font-mono-tech">csj.gov.py</code>.</li>
           </ul>
         </section>

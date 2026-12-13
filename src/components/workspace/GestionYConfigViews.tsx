@@ -519,16 +519,22 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
   });
 
   const calcResults = useMemo(() => {
-    const s = Math.max(0, calcData.salario || 0);
-    const totalMeses = calcData.anos * 12 + calcData.meses;
-    const preavisoDias = totalMeses < 12 ? 30 : totalMeses < 60 ? 45 : totalMeses < 120 ? 60 : 90;
+    const s = Number.isFinite(calcData.salario) ? Math.max(0, calcData.salario) : 0;
+    const anos = Number.isFinite(calcData.anos) ? Math.max(0, Math.floor(calcData.anos)) : 0;
+    const meses = Number.isFinite(calcData.meses)
+      ? Math.min(11, Math.max(0, Math.floor(calcData.meses)))
+      : 0;
+    const totalMeses = anos * 12 + meses;
+    const preavisoDias =
+      totalMeses === 0 ? 0 : totalMeses < 12 ? 30 : totalMeses < 60 ? 45 : totalMeses < 120 ? 60 : 90;
     const preavisoMonto = calcData.preavisoPagado ? 0 : (s / 30) * preavisoDias;
-    const anosComputables = calcData.anos + (calcData.meses > 6 ? 1 : 0);
+    const anosComputables = anos + (meses > 6 ? 1 : 0);
     const indemnizacion =
-      calcData.causa === 'sin' ? (s / 30) * 15 * Math.max(1, anosComputables) : 0;
-    const aguinaldo = (s * (calcData.meses + 1)) / 12;
-    const diasVacaciones = calcData.anos < 5 ? 12 : calcData.anos < 10 ? 18 : 30;
-    const vacaciones = (s / 30) * diasVacaciones * (calcData.meses / 12);
+      calcData.causa === 'sin' && totalMeses > 0 ? (s / 30) * 15 * anosComputables : 0;
+    const mesesAguinaldo = totalMeses === 0 ? 0 : meses > 0 ? meses : 12;
+    const aguinaldo = (s * mesesAguinaldo) / 12;
+    const diasVacaciones = totalMeses === 0 ? 0 : anos < 5 ? 12 : anos < 10 ? 18 : 30;
+    const vacaciones = (s / 30) * diasVacaciones * (meses / 12);
     const total = preavisoMonto + indemnizacion + aguinaldo + vacaciones;
     return { preavisoDias, preavisoMonto, indemnizacion, aguinaldo, vacaciones, total };
   }, [calcData]);
@@ -621,8 +627,11 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
               </span>
               <input
                 type="number"
+                min={0}
                 value={calcData.salario}
-                onChange={(e) => setCalcData({ ...calcData, salario: Number(e.target.value) })}
+                onChange={(e) =>
+                  setCalcData({ ...calcData, salario: Math.max(0, Number(e.target.value) || 0) })
+                }
                 className="mt-1.5 w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] focus:bg-[var(--surface)] focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-sm text-[var(--text)] font-mono-tech tabular-nums outline-none"
               />
             </label>
@@ -637,7 +646,10 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
                   min={0}
                   value={calcData.anos}
                   onChange={(e) =>
-                    setCalcData({ ...calcData, anos: Math.max(0, Number(e.target.value)) })
+                    setCalcData({
+                      ...calcData,
+                      anos: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                    })
                   }
                   className="mt-1.5 w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-sm text-[var(--text)] font-mono-tech tabular-nums outline-none"
                 />
@@ -654,7 +666,7 @@ export const HerramientasView: React.FC<HerramientasViewProps> = ({
                   onChange={(e) =>
                     setCalcData({
                       ...calcData,
-                      meses: Math.min(11, Math.max(0, Number(e.target.value))),
+                      meses: Math.min(11, Math.max(0, Math.floor(Number(e.target.value) || 0))),
                     })
                   }
                   className="mt-1.5 w-full h-11 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-sm text-[var(--text)] font-mono-tech tabular-nums outline-none"
@@ -855,7 +867,7 @@ export const ModulosDirectoryView: React.FC<ModulosDirectoryViewProps> = ({
     <div className="space-y-6">
       <WorkspaceVisualHeader
         eyebrow="Arquitectura Modular · 15 Componentes"
-        title="Los 15 Módulos Integrados de LEXPY"
+        title="Los 15 Módulos Integrados de LexIAParaguay"
         description="Cada módulo responde a una fase concreta del ejercicio jurídico paraguayo y opera integrado dentro de esta plataforma."
         image={ARCHITECTURAL_MEDIA.palacioJusticia}
         imageAlt="Palacio de Justicia de Paraguay y arquitectura modular"
@@ -1003,6 +1015,8 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
       }
     } catch {
       setBackupNotice('No se pudo leer el archivo JSON seleccionado.');
+    } finally {
+      e.target.value = '';
     }
   };
 
