@@ -60,6 +60,15 @@ export function setWorkspaceScope(identifier: string | null | undefined): string
   return scope;
 }
 
+export function getWorkspaceRequestHeaders(
+  extra?: Record<string, string>
+): Record<string, string> {
+  return {
+    'x-lexia-workspace-id': getWorkspaceScope(),
+    ...(extra || {}),
+  };
+}
+
 class LocalStorageAdapter implements PersistenceAdapter {
   readonly mode: PersistenceModeId = 'localStorage-fallback';
 

@@ -13,6 +13,41 @@ export interface RagTraceInfo {
   externalConnectorsPending: string[];
 }
 
+export interface OrchestrationPlanInfo {
+  intent: string;
+  intentLabel: string;
+  materia: string;
+  mode: string;
+  riskLevel: 'bajo' | 'medio' | 'alto';
+  humanReviewRecommended: boolean;
+  pyProfiles: Array<{
+    code: string;
+    title: string;
+    cautionNote: string;
+  }>;
+  selectedAgents: Array<{ catalogId: string; name: string; role: string }>;
+  privateChunksUsed: number;
+}
+
+export interface VerificationReportInfo {
+  citationsDetected: string[];
+  verifiedInRetrievedContext: string[];
+  requiresOfficialVerification: string[];
+  privateDocRefsUsed: string[];
+  hallucinationRisk: 'bajo' | 'medio' | 'alto';
+  qualityChecks: {
+    officialSourceReferenced: boolean;
+    epistemicDistinctionPresent: boolean;
+    noInventedRulingFlag: boolean;
+    professionalCautionIncluded: boolean;
+  };
+  epistemicSummary: {
+    fuentesOficiales: string[];
+    documentosPrivados: string[];
+    notaIntegridad: string;
+  };
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'ai';
@@ -21,6 +56,8 @@ export interface ChatMessage {
   materia?: string;
   modelUsed?: string;
   ragTrace?: RagTraceInfo;
+  orchestrationPlan?: OrchestrationPlanInfo;
+  verificationReport?: VerificationReportInfo;
   timingMs?: number;
   complexityLevel?: 'estándar' | 'compleja' | 'alta_complejidad';
   interrupted?: boolean;

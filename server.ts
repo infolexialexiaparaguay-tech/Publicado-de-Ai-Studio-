@@ -7,6 +7,37 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { CODIGOS_PARAGUAY } from './src/data/normativeIndex';
+import { AGENT_CATALOG_54, PARAGUAY_PROFILES } from './server/agentsRegistry';
+import {
+  addBreachIncident,
+  createHumanReviewItem,
+  generatePrivacyPolicyDraft,
+  getAuditTrail,
+  getHumanReviewById,
+  getPrivacyOverview,
+  listHumanReviews,
+  recordAuditEvent,
+  sanitizeWorkspaceId,
+  submitHumanReviewDecision,
+} from './server/auditAndStore';
+import {
+  deleteIndexedDocument,
+  getNormativeUpdatesFeed,
+  indexPrivateDocument,
+  listIndexedDocuments,
+  retrievePrivateDocChunks,
+} from './server/knowledgeService';
+import {
+  getOrchestratorSummary,
+  planMultiAgentExecution,
+  runCaseAnalysis,
+  runClientTriage,
+  runContractAnalysis,
+  runDocumentValidation,
+  runMultimodalOcrAndExtract,
+  runPrivateDocumentQA,
+  verifyLegalResponse,
+} from './server/orchestrator';
 
 dotenv.config();
 
@@ -569,8 +600,19 @@ function buildChatGenerationPayload(params: {
   documentContext: string;
   expedienteContext: string;
   ragContextBlock: string;
+  privateDocBlock?: string;
+  orchestrationDirective?: string;
 }) {
-  const { messages, materia, mode, documentContext, expedienteContext, ragContextBlock } = params;
+  const {
+    messages,
+    materia,
+    mode,
+    documentContext,
+    expedienteContext,
+    ragContextBlock,
+    privateDocBlock,
+    orchestrationDirective,
+  } = params;
 
   const profile =
     mode === 'Fast'
@@ -589,6 +631,14 @@ function buildChatGenerationPayload(params: {
     `Modo de análisis solicitado: ${mode}.`,
     ragContextBlock,
   ];
+
+  if (orchestrationDirective && orchestrationDirective.trim()) {
+    extraContextParts.push(orchestrationDirective.trim());
+  }
+
+  if (privateDocBlock && privateDocBlock.trim()) {
+    extraContextParts.push(privateDocBlock.trim());
+  }
 
   if (typeof expedienteContext === 'string' && expedienteContext.trim()) {
     extraContextParts.push(
@@ -683,6 +733,7 @@ app.get('/api/panel', (_req: Request, res: Response) => {
         : 'localStorage-fallback',
     streamingEnabled: true,
     rateLimitActive: true,
+    multiAgentOrchestrator: getOrchestratorSummary(),
     timestamp: new Date().toISOString(),
     modelProfiles: {
       Fast: {
@@ -967,6 +1018,35 @@ app.post('/api/chat', aiRateLimiter, async (req: Request, res: Response) => {
 
     const safeDocCtx = typeof documentContext === 'string' ? documentContext : '';
     const safeExpCtx = typeof expedienteContext === 'string' ? expedienteContext : '';
+    const workspaceId = sanitizeWorkspaceId(req);
+    const expedienteRef =
+      typeof req.body?.expedienteRef === 'string' ? req.body.expedienteRef : undefined;
+
+    const privateChunks = retrievePrivateDocChunks({
+      workspaceId,
+      query: lastUserText,
+      expedienteRef,
+      limit: 4,
+    });
+
+    const orchestrationPlan = planMultiAgentExecution({
+      query: lastUserText,
+      materia: String(materia),
+      mode: String(mode),
+      hasDocument: safeDocCtx.trim().length > 0 || privateChunks.length > 0,
+      hasExpediente: safeExpCtx.trim().length > 0,
+      privateChunks,
+    });
+
+    const privateDocBlock =
+      privateChunks.length > 0
+        ? `Fragmentos privados recuperados del estudio (workspace aislado ${workspaceId}; citar como [Archivo · Frag. X]):\n` +
+          privateChunks
+            .map((c) => `[${c.docName} · Frag. ${c.chunkIndex} · Pág. ~${c.pageEstimate}]: ${c.text}`)
+            .join('\n')
+        : '';
+
+    const orchestrationDirective = `Directiva Orquestador (#151): Intención=${orchestrationPlan.intentLabel} | Perfiles PY=${orchestrationPlan.pyProfiles.map((p) => `${p.code} (${p.cautionNote})`).join(' ; ')}. Separa explícitamente: (a) Fuentes oficiales verificadas, (b) Hechos del documento/expediente, (c) Análisis e inferencias jurídicas y (d) Datos o citas no verificadas que requieran confirmación en BACN/CSJ.`;
 
     const { contextBlock, ragTrace } = await retrieveNormativeContext(lastUserText, String(materia));
     const { modelName, contents, config } = buildChatGenerationPayload({
@@ -976,6 +1056,8 @@ app.post('/api/chat', aiRateLimiter, async (req: Request, res: Response) => {
       documentContext: safeDocCtx,
       expedienteContext: safeExpCtx,
       ragContextBlock: contextBlock,
+      privateDocBlock,
+      orchestrationDirective,
     });
 
     let usedModel = modelName;
@@ -997,6 +1079,8 @@ app.post('/api/chat', aiRateLimiter, async (req: Request, res: Response) => {
           documentContext: safeDocCtx,
           expedienteContext: safeExpCtx,
           ragContextBlock: contextBlock,
+          privateDocBlock,
+          orchestrationDirective,
         });
         usedModel = fallbackPayload.modelName;
         response = await ai.models.generateContent({
@@ -1018,6 +1102,25 @@ app.post('/api/chat', aiRateLimiter, async (req: Request, res: Response) => {
     }
 
     const citation = buildCitationFromResponse(responseText, String(materia));
+    const verificationReport = verifyLegalResponse({
+      responseText,
+      materia: String(materia),
+      retrievedRefs: ragTrace.retrievedRefs,
+      privateChunks,
+    });
+
+    recordAuditEvent(workspaceId, {
+      actor: 'LEXIA AI · /api/chat',
+      action: `Consulta orquestada (${orchestrationPlan.intentLabel})`,
+      category: 'consulta_ia',
+      materia: String(materia),
+      agentsInvoked: orchestrationPlan.selectedAgents.map((a) => `${a.catalogId} ${a.name}`),
+      expedienteRef,
+      sourcesUsed: ragTrace.retrievedRefs.map((r) => `${r.ley} ${r.numero}`),
+      verificationStatus:
+        verificationReport.requiresOfficialVerification.length > 0 ? 'con_advertencias' : 'verificado',
+      summary: lastUserText.slice(0, 140),
+    });
 
     return res.json({
       text: responseText,
@@ -1025,6 +1128,8 @@ app.post('/api/chat', aiRateLimiter, async (req: Request, res: Response) => {
       materia,
       modelUsed: usedModel,
       ragTrace,
+      orchestrationPlan,
+      verificationReport,
     });
   } catch (error: unknown) {
     console.error('Chat API Error:', error);
@@ -1105,9 +1210,28 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
     const t0 = Date.now();
     const safeDocCtx = typeof documentContext === 'string' ? documentContext : '';
     const safeExpCtx = typeof expedienteContext === 'string' ? expedienteContext : '';
+    const workspaceId = sanitizeWorkspaceId(req);
+    const expedienteRef =
+      typeof req.body?.expedienteRef === 'string' ? req.body.expedienteRef : undefined;
     const lastUserText =
       [...sanitizedMessages].reverse().find((m) => m.role !== 'ai')?.text ||
       sanitizedMessages[sanitizedMessages.length - 1].text;
+
+    const privateChunks = retrievePrivateDocChunks({
+      workspaceId,
+      query: lastUserText,
+      expedienteRef,
+      limit: 4,
+    });
+
+    const orchestrationPlan = planMultiAgentExecution({
+      query: lastUserText,
+      materia: String(materia),
+      mode: String(mode),
+      hasDocument: safeDocCtx.trim().length > 0 || privateChunks.length > 0,
+      hasExpediente: safeExpCtx.trim().length > 0,
+      privateChunks,
+    });
 
     const { complexityLevel, complexityReasons } = assessQueryComplexity({
       query: lastUserText,
@@ -1117,32 +1241,34 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
       messageCount: sanitizedMessages.length,
     });
 
-    // Etapa 1: Análisis de contexto y complejidad
+    // Etapa 1: Orquestación Multiagente (#151) y Análisis de Complejidad
     sendSse('status', {
       stage: 'context',
       stepIndex: 1,
       totalSteps: 4,
       progressPct: 12,
-      message: `Evaluando consulta en ${materia} (${mode})...`,
-      detail:
-        complexityReasons.length > 0
-          ? complexityReasons.join(' · ')
-          : 'Consulta jurídica directa',
+      message: `Orquestador #151: ${orchestrationPlan.intentLabel} (${materia})...`,
+      detail: `${orchestrationPlan.selectedAgents.length} agentes · Perfiles ${orchestrationPlan.pyProfiles.map((p) => p.code).join(', ')}`,
       complexityLevel,
       complexityReasons,
+      orchestrationPlan,
       elapsedMs: Date.now() - t0,
     });
 
-    // Etapa 2: Búsqueda en índice normativo paraguayo (RAG Híbrido)
+    // Etapa 2: Búsqueda en índice normativo paraguayo + RAG privado del workspace
     sendSse('status', {
       stage: 'rag',
       stepIndex: 2,
       totalSteps: 4,
       progressPct: 26,
-      message: `Indexando códigos vigentes y normativa en ${materia}...`,
-      detail: 'Consultando corpus legal paraguayo y conectores disponibles',
+      message: `Indexando códigos vigentes y documentos del estudio en ${materia}...`,
+      detail:
+        privateChunks.length > 0
+          ? `Consultando corpus oficial PY + ${privateChunks.length} fragmentos privados del estudio`
+          : 'Consultando corpus legal paraguayo y conectores disponibles',
       complexityLevel,
       complexityReasons,
+      orchestrationPlan,
       elapsedMs: Date.now() - t0,
     });
 
@@ -1158,15 +1284,26 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
       totalSteps: 4,
       progressPct: 42,
       message:
-        ragTrace.retrievedCount > 0
-          ? `${ragTrace.retrievedCount} ${ragTrace.retrievedCount === 1 ? 'referencia normativa recuperada' : 'referencias normativas recuperadas'}`
+        ragTrace.retrievedCount > 0 || privateChunks.length > 0
+          ? `${ragTrace.retrievedCount} norma(s) PY y ${privateChunks.length} fragmento(s) privados recuperados`
           : `Contexto base de ${materia} preparado`,
-      detail: `Grounding: ${ragTrace.groundingMode}`,
+      detail: `Grounding: ${ragTrace.groundingMode} · Aislamiento #155: ${workspaceId}`,
       complexityLevel,
       complexityReasons,
+      orchestrationPlan,
       ragTrace,
       elapsedMs: Date.now() - t0,
     });
+
+    const privateDocBlock =
+      privateChunks.length > 0
+        ? `Fragmentos privados recuperados del estudio (workspace aislado ${workspaceId}; citar como [Archivo · Frag. X]):\n` +
+          privateChunks
+            .map((c) => `[${c.docName} · Frag. ${c.chunkIndex} · Pág. ~${c.pageEstimate}]: ${c.text}`)
+            .join('\n')
+        : '';
+
+    const orchestrationDirective = `Directiva Orquestador (#151): Intención=${orchestrationPlan.intentLabel} | Perfiles PY=${orchestrationPlan.pyProfiles.map((p) => `${p.code} (${p.cautionNote})`).join(' ; ')}. Separa claramente hechos aportados, fuentes oficiales verificadas, inferencias jurídicas y datos que requieran confirmación en BACN/CSJ.`;
 
     const { modelName, contents, config } = buildChatGenerationPayload({
       messages: sanitizedMessages,
@@ -1175,6 +1312,8 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
       documentContext: safeDocCtx,
       expedienteContext: safeExpCtx,
       ragContextBlock: contextBlock,
+      privateDocBlock,
+      orchestrationDirective,
     });
 
     let usedModel = modelName;
@@ -1256,6 +1395,8 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
           documentContext: safeDocCtx,
           expedienteContext: safeExpCtx,
           ragContextBlock: contextBlock,
+          privateDocBlock,
+          orchestrationDirective,
         });
         usedModel = fallbackPayload.modelName;
         activeThinkingLevel = 'LOW';
@@ -1333,7 +1474,27 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
     }
 
     const citation = buildCitationFromResponse(trimmed, String(materia));
+    const verificationReport = verifyLegalResponse({
+      responseText: trimmed,
+      materia: String(materia),
+      retrievedRefs: ragTrace.retrievedRefs,
+      privateChunks,
+    });
     const finalWordCount = trimmed.split(/\s+/).length;
+
+    recordAuditEvent(workspaceId, {
+      actor: 'LEXIA AI · /api/chat/stream',
+      action: `Consulta SSE (${orchestrationPlan.intentLabel})`,
+      category: 'consulta_ia',
+      materia: String(materia),
+      agentsInvoked: orchestrationPlan.selectedAgents.map((a) => `${a.catalogId} ${a.name}`),
+      expedienteRef,
+      sourcesUsed: ragTrace.retrievedRefs.map((r) => `${r.ley} ${r.numero}`),
+      verificationStatus:
+        verificationReport.requiresOfficialVerification.length > 0 ? 'con_advertencias' : 'verificado',
+      summary: lastUserText.slice(0, 140),
+    });
+
     sendSse('done', {
       text: trimmed,
       citation,
@@ -1343,6 +1504,8 @@ app.post('/api/chat/stream', aiRateLimiter, async (req: Request, res: Response) 
       complexityLevel,
       complexityReasons,
       ragTrace,
+      orchestrationPlan,
+      verificationReport,
       charCount: trimmed.length,
       wordCount: finalWordCount,
       timingMs: Date.now() - t0,
@@ -1554,6 +1717,559 @@ app.post('/api/lead-webhook', (req: Request, res: Response) => {
     receivedAt: new Date().toISOString(),
     message: 'Consulta registrada correctamente en el servidor de LexIAParaguay.',
   });
+});
+
+// ============================================================================
+// ECOSISTEMA MULTIAGENTE LEXIAPARAGUAY — ENDPOINTS OPERATIVOS
+// ============================================================================
+
+// 1. Inventario de los 54 Agentes y Gobernanza de IA (#148)
+app.get('/api/agents/governance', (req: Request, res: Response) => {
+  const workspaceId = sanitizeWorkspaceId(req);
+  const summary = getOrchestratorSummary();
+  return res.json({
+    platform: 'LexIAParaguay',
+    workspaceId,
+    summary,
+    paraguayProfiles: PARAGUAY_PROFILES,
+    agents: AGENT_CATALOG_54,
+    aiConfigured: Boolean(ai),
+    externalConnectors: {
+      supabase: Boolean(getSupabaseServerConfig()),
+      firecrawl: Boolean(process.env.FIRECRAWL_API_KEY?.trim()),
+      mcp: Boolean(process.env.MCP_SERVER_URL?.trim()),
+      fastApi: Boolean(getSafeFastApiBaseUrl()),
+      pjSgt: false,
+      dgrp: false,
+    },
+  });
+});
+
+// 2. Documentos privados indexados por Workspace (#155, #110)
+app.get('/api/documents/indexed', (req: Request, res: Response) => {
+  const workspaceId = sanitizeWorkspaceId(req);
+  return res.json({
+    workspaceId,
+    documents: listIndexedDocuments(workspaceId),
+  });
+});
+
+app.delete('/api/documents/indexed/:docId', (req: Request, res: Response) => {
+  const workspaceId = sanitizeWorkspaceId(req);
+  const deleted = deleteIndexedDocument(workspaceId, req.params.docId);
+  return res.json({ deleted, workspaceId });
+});
+
+// 3. OCR Multimodal + Clasificación + Extracción + Resumen + Indexación RAG Privada (#101-#104)
+app.post('/api/documents/ocr-extract', aiRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const workspaceId = sanitizeWorkspaceId(req);
+    const {
+      fileName = 'Documento.pdf',
+      mimeType,
+      base64Data,
+      rawText,
+      expedienteRef = 'Sin vincular',
+      sha256,
+      autoIndex = true,
+    } = req.body || {};
+
+    if (!base64Data && (!rawText || typeof rawText !== 'string' || !rawText.trim())) {
+      return res.status(400).json({
+        error: 'Se requiere un archivo (PDF/imagen en base64) o texto documental para procesar OCR.',
+      });
+    }
+
+    if (typeof base64Data === 'string' && base64Data.length > 9_000_000) {
+      return res.status(400).json({
+        error: 'El archivo excede el tamaño máximo permitido (aprox. 6 MB) para procesamiento OCR en línea.',
+      });
+    }
+
+    // Permitir indexación directa de texto plano si solo se solicita indexar o si la IA no está configurada para texto plano
+    if (!ai) {
+      if (rawText && typeof rawText === 'string' && rawText.trim() && !base64Data) {
+        const indexed = indexPrivateDocument({
+          workspaceId,
+          docName: String(fileName).slice(0, 120),
+          docType: 'Texto indexado local',
+          expedienteRef: String(expedienteRef),
+          text: rawText.trim(),
+          sha256: typeof sha256 === 'string' ? sha256 : undefined,
+        });
+        return res.json({
+          extractedText: rawText.trim(),
+          classification: { docType: 'Texto plano', fueroProbable: 'General', confidence: 'baja (sin GEMINI_API_KEY)' },
+          entities: { parties: [], dates: [], expedienteNumbers: [], amountsGs: [], obligations: [] },
+          summary: 'Texto indexado localmente sin extracción semántica IA (GEMINI_API_KEY no configurada).',
+          readableQuality: 'media',
+          notes: 'Indexado en RAG privado del estudio.',
+          indexedDoc: indexed.meta,
+        });
+      }
+      return res.status(503).json({
+        error: 'El OCR multimodal de PDF/imagen requiere GEMINI_API_KEY configurada en el servidor.',
+        code: 'MISSING_API_KEY',
+      });
+    }
+
+    const ocrResult = await runMultimodalOcrAndExtract(ai, {
+      fileName: String(fileName),
+      mimeType: typeof mimeType === 'string' ? mimeType : undefined,
+      base64Data: typeof base64Data === 'string' ? base64Data : undefined,
+      rawText: typeof rawText === 'string' ? rawText : undefined,
+      systemInstruction: SYSTEM_INSTRUCTION_BASE,
+    });
+
+    let indexedMeta = null;
+    if (autoIndex && ocrResult.extractedText?.trim()) {
+      const indexed = indexPrivateDocument({
+        workspaceId,
+        docName: String(fileName).slice(0, 120),
+        docType: ocrResult.classification?.docType || 'Documento jurídico',
+        expedienteRef: String(expedienteRef),
+        text: ocrResult.extractedText,
+        sha256: typeof sha256 === 'string' ? sha256 : undefined,
+        summary: ocrResult.summary,
+      });
+      indexedMeta = indexed.meta;
+    }
+
+    recordAuditEvent(workspaceId, {
+      actor: 'Motores #101-#104 · OCR y Extracción',
+      action: `Procesamiento OCR e indexación de "${String(fileName).slice(0, 60)}"`,
+      category: 'ocr_documento',
+      materia: ocrResult.classification?.fueroProbable || 'Civil',
+      agentsInvoked: ['#101 Legal OCR', '#102 Classification', '#103 Extraction', '#104 Summarization'],
+      expedienteRef: String(expedienteRef),
+      sourcesUsed: indexedMeta ? [`${indexedMeta.docName} (${indexedMeta.chunkCount} fragmentos)`] : [],
+      verificationStatus: ocrResult.readableQuality === 'parcial' ? 'con_advertencias' : 'verificado',
+      summary: ocrResult.summary.slice(0, 160),
+    });
+
+    return res.json({
+      ...ocrResult,
+      indexedDoc: indexedMeta,
+      workspaceId,
+    });
+  } catch (err: unknown) {
+    console.error('OCR Extract API error:', err);
+    return res.status(isTransientUpstreamError(err) ? 503 : 500).json({
+      error: formatFriendlyUpstreamError(err),
+      code: isTransientUpstreamError(err) ? 'UPSTREAM_UNAVAILABLE' : 'UPSTREAM_ERROR',
+    });
+  }
+});
+
+// 4. Q&A sobre Documentos Privados del Estudio (#110)
+app.post('/api/documents/qa', aiRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const workspaceId = sanitizeWorkspaceId(req);
+    const { question, expedienteRef, docId } = req.body || {};
+    if (typeof question !== 'string' || !question.trim()) {
+      return res.status(400).json({ error: 'Se requiere una pregunta para consultar los documentos.' });
+    }
+    if (!ai) {
+      return res.status(503).json({
+        error: 'El motor de Q&A documental requiere GEMINI_API_KEY en el servidor.',
+        code: 'MISSING_API_KEY',
+      });
+    }
+
+    const qaResult = await runPrivateDocumentQA(ai, {
+      workspaceId,
+      question: question.trim(),
+      expedienteRef: typeof expedienteRef === 'string' ? expedienteRef : undefined,
+      docId: typeof docId === 'string' ? docId : undefined,
+      systemInstruction: SYSTEM_INSTRUCTION_BASE,
+    });
+
+    recordAuditEvent(workspaceId, {
+      actor: 'Agente #110 · Document Intelligence',
+      action: 'Consulta Q&A sobre documentos privados del estudio',
+      category: 'ocr_documento',
+      materia: 'Civil',
+      agentsInvoked: ['#110 Document Intelligence', '#155 Confidentiality'],
+      expedienteRef: typeof expedienteRef === 'string' ? expedienteRef : undefined,
+      sourcesUsed: qaResult.citations.map((c) => c.source),
+      verificationStatus: qaResult.confidenceLevel === 'insuficiente' ? 'con_advertencias' : 'verificado',
+      summary: question.trim().slice(0, 140),
+    });
+
+    return res.json({ ...qaResult, workspaceId });
+  } catch (err: unknown) {
+    console.error('Document QA error:', err);
+    return res.status(isTransientUpstreamError(err) ? 503 : 500).json({
+      error: formatFriendlyUpstreamError(err),
+    });
+  }
+});
+
+// 5. Analizador Contractual Especializado y Riesgos (#21, #23)
+app.post('/api/contracts/analyze', aiRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const workspaceId = sanitizeWorkspaceId(req);
+    const {
+      documentText,
+      documentName = 'Contrato en revisión',
+      partyRole = 'Parte asesora',
+      expedienteRef,
+      sendToHumanReview = false,
+    } = req.body || {};
+
+    if (typeof documentText !== 'string' || !documentText.trim()) {
+      return res.status(400).json({ error: 'Se requiere el texto del contrato para analizarlo.' });
+    }
+    if (!ai) {
+      return res.status(503).json({
+        error: 'El análisis contractual requiere GEMINI_API_KEY en el servidor.',
+        code: 'MISSING_API_KEY',
+      });
+    }
+
+    const analysis = await runContractAnalysis(ai, {
+      documentText,
+      documentName: String(documentName),
+      partyRole: String(partyRole),
+      systemInstruction: SYSTEM_INSTRUCTION_BASE,
+    });
+
+    let humanReviewItem = null;
+    if (sendToHumanReview || analysis.overallRisk === 'alto') {
+      humanReviewItem = createHumanReviewItem(workspaceId, {
+        title: `Revisión Contractual: ${String(documentName).slice(0, 80)}`,
+        docType: analysis.contractType || 'Contrato',
+        materia: 'Civil',
+        expedienteRef: typeof expedienteRef === 'string' ? expedienteRef : undefined,
+        sourceAgent: '#21 Contract Analyzer / #23 Contract Risk',
+        riskLevel: analysis.overallRisk === 'alto' ? 'alto' : 'medio',
+        contentPreview: `${analysis.objectSummary}\n\nRiesgos detectados (${analysis.riskMatrix.length}): ${analysis.riskMatrix.map((r) => `[${r.severity.toUpperCase()}] ${r.clauseTitle}: ${r.issue}`).join(' | ')}`,
+        validationWarnings: analysis.missingClauses,
+      });
+    }
+
+    recordAuditEvent(workspaceId, {
+      actor: 'Agentes #21 y #23 · Contratos',
+      action: `Análisis contractual (${analysis.overallRisk}) en "${String(documentName).slice(0, 60)}"`,
+      category: 'analisis_contrato',
+      materia: 'Civil',
+      agentsInvoked: ['#21 Contract Analyzer', '#23 Contract Risk'],
+      expedienteRef: typeof expedienteRef === 'string' ? expedienteRef : undefined,
+      sourcesUsed: analysis.riskMatrix.map((r) => r.legalBasisPy).slice(0, 5),
+      verificationStatus: humanReviewItem ? 'pendiente_revision' : 'verificado',
+      summary: analysis.objectSummary.slice(0, 150),
+    });
+
+    return res.json({
+      ...analysis,
+      humanReviewItem,
+    });
+  } catch (err: unknown) {
+    console.error('Contract analyze error:', err);
+    return res.status(isTransientUpstreamError(err) ? 503 : 500).json({
+      error: formatFriendlyUpstreamError(err),
+    });
+  }
+});
+
+// 6. Análisis Integral de Caso + Cronología + Matriz Probatoria (#32, #38, #106, #37)
+app.post('/api/cases/analyze', aiRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const workspaceId = sanitizeWorkspaceId(req);
+    const { expediente, focus } = req.body || {};
+    if (!expediente || !expediente.caratula) {
+      return res.status(400).json({ error: 'Se requieren los datos básicos del expediente.' });
+    }
+    if (!ai) {
+      return res.status(503).json({
+        error: 'El análisis integral de expediente requiere GEMINI_API_KEY en el servidor.',
+        code: 'MISSING_API_KEY',
+      });
+    }
+
+    const privateChunks = retrievePrivateDocChunks({
+      workspaceId,
+      query: `${expediente.caratula} ${expediente.notasMemoria || ''} ${focus || ''}`,
+      expedienteRef: expediente.expediente,
+      limit: 6,
+    });
+
+    const caseResult = await runCaseAnalysis(ai, {
+      expediente: {
+        expediente: String(expediente.expediente || 'S/N'),
+        caratula: String(expediente.caratula),
+        juzgado: String(expediente.juzgado || 'A determinar'),
+        fuero: String(expediente.fuero || 'Civil'),
+        estado: String(expediente.estado || 'En trámite'),
+        notasMemoria: String(expediente.notasMemoria || ''),
+      },
+      privateChunks,
+      focus: typeof focus === 'string' ? focus : undefined,
+      systemInstruction: SYSTEM_INSTRUCTION_BASE,
+    });
+
+    recordAuditEvent(workspaceId, {
+      actor: 'Agentes #32, #37, #38 y #106 · Casos',
+      action: `Diagnóstico estratégico y matriz probatoria (${expediente.expediente})`,
+      category: 'analisis_caso',
+      materia: String(expediente.fuero || 'Civil'),
+      agentsInvoked: ['#32 Case Analysis', '#38 Timeline', '#106 Evidence Org', '#37 Evidence Analysis'],
+      expedienteRef: String(expediente.expediente || ''),
+      sourcesUsed: privateChunks.map((c) => `${c.docName} Frag.${c.chunkIndex}`),
+      verificationStatus: caseResult.evidenceGaps.length > 0 ? 'con_advertencias' : 'verificado',
+      summary: caseResult.executiveDiagnosis.slice(0, 150),
+    });
+
+    return res.json({
+      ...caseResult,
+      privateDocsAnalyzedCount: privateChunks.length,
+    });
+  } catch (err: unknown) {
+    console.error('Case analysis error:', err);
+    return res.status(isTransientUpstreamError(err) ? 503 : 500).json({
+      error: formatFriendlyUpstreamError(err),
+    });
+  }
+});
+
+// 7. Validador Formal y de Estilo Jurídico + Compuerta Humana (#19, #20, #157)
+app.post('/api/documents/validate', aiRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const workspaceId = sanitizeWorkspaceId(req);
+    const {
+      draftText,
+      docType = 'Escrito Judicial',
+      materia = 'Civil',
+      expedienteRef,
+      submitForHumanReview = false,
+    } = req.body || {};
+
+    if (typeof draftText !== 'string' || !draftText.trim()) {
+      return res.status(400).json({ error: 'Se requiere el texto del borrador para validar.' });
+    }
+
+    const validation = await runDocumentValidation(ai, {
+      draftText,
+      docType: String(docType),
+      materia: String(materia),
+      systemInstruction: SYSTEM_INSTRUCTION_BASE,
+    });
+
+    let humanReviewItem = null;
+    if (submitForHumanReview) {
+      humanReviewItem = createHumanReviewItem(workspaceId, {
+        title: `${String(docType)} (${String(materia)})`,
+        docType: String(docType),
+        materia: String(materia),
+        expedienteRef: typeof expedienteRef === 'string' ? expedienteRef : undefined,
+        sourceAgent: '#20 Legal Document Validator / #11 Drafting',
+        riskLevel: validation.missingPlaceholders.length > 0 ? 'alto' : 'medio',
+        contentPreview: draftText.slice(0, 2200),
+        validationWarnings: [
+          ...validation.missingPlaceholders.map((m) => `Campo pendiente: ${m}`),
+          ...validation.citationAlerts,
+        ],
+      });
+    }
+
+    recordAuditEvent(workspaceId, {
+      actor: 'Agentes #19 y #20 · Validación',
+      action: `Validación formal (${validation.scorePct}%) en ${String(docType)}`,
+      category: 'validacion',
+      materia: String(materia),
+      agentsInvoked: ['#20 Legal Document Validator', '#19 Legal Style'],
+      expedienteRef: typeof expedienteRef === 'string' ? expedienteRef : undefined,
+      sourcesUsed: [],
+      verificationStatus:
+        validation.missingPlaceholders.length > 0 ? 'con_advertencias' : 'verificado',
+      summary: `Puntaje ${validation.scorePct}% · Faltantes: ${validation.missingPlaceholders.length}`,
+    });
+
+    return res.json({
+      ...validation,
+      humanReviewItem,
+    });
+  } catch (err: unknown) {
+    console.error('Document validate error:', err);
+    return res.status(500).json({ error: formatFriendlyUpstreamError(err) });
+  }
+});
+
+// 8. Client Intake, Legal Triage y Checklist Documental (#112, #122, #128)
+app.post('/api/intake/triage', aiRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const workspaceId = sanitizeWorkspaceId(req);
+    const {
+      description,
+      clientName = 'Solicitante',
+      clientType = 'Persona Física',
+    } = req.body || {};
+
+    if (typeof description !== 'string' || !description.trim()) {
+      return res.status(400).json({ error: 'Describe el motivo de la consulta para ejecutar el triage.' });
+    }
+    if (!ai) {
+      return res.status(503).json({
+        error: 'El triage automatizado requiere GEMINI_API_KEY en el servidor.',
+        code: 'MISSING_API_KEY',
+      });
+    }
+
+    const triage = await runClientTriage(ai, {
+      description,
+      clientName: String(clientName),
+      clientType: String(clientType),
+      systemInstruction: SYSTEM_INSTRUCTION_BASE,
+    });
+
+    recordAuditEvent(workspaceId, {
+      actor: 'Agentes #112, #122 y #128 · Triage',
+      action: `Triage completado (${triage.materiaRecomendada} · Urgencia: ${triage.urgencia})`,
+      category: 'triage',
+      materia: triage.materiaRecomendada,
+      agentsInvoked: ['#112 Client Intake', '#122 Legal Triage', '#128 Document Collection'],
+      sourcesUsed: [],
+      verificationStatus: triage.urgencia === 'critica_inmediata' ? 'con_advertencias' : 'verificado',
+      summary: triage.resumenEstructurado.slice(0, 150),
+    });
+
+    return res.json(triage);
+  } catch (err: unknown) {
+    console.error('Intake triage error:', err);
+    return res.status(isTransientUpstreamError(err) ? 503 : 500).json({
+      error: formatFriendlyUpstreamError(err),
+    });
+  }
+});
+
+// 9. Compuerta de Revisión Humana Obligatoria (#157)
+app.get('/api/human-review', (req: Request, res: Response) => {
+  const workspaceId = sanitizeWorkspaceId(req);
+  return res.json({
+    workspaceId,
+    items: listHumanReviews(workspaceId),
+  });
+});
+
+app.post('/api/human-review', (req: Request, res: Response) => {
+  const workspaceId = sanitizeWorkspaceId(req);
+  const {
+    title,
+    docType = 'Documento Jurídico',
+    materia = 'Civil',
+    expedienteRef,
+    sourceAgent = '#11 Legal Drafting',
+    riskLevel = 'alto',
+    contentPreview = '',
+    validationWarnings = [],
+  } = req.body || {};
+
+  if (!title || typeof title !== 'string') {
+    return res.status(400).json({ error: 'Se requiere título del documento para revisión humana.' });
+  }
+
+  const item = createHumanReviewItem(workspaceId, {
+    title: title.slice(0, 160),
+    docType: String(docType),
+    materia: String(materia),
+    expedienteRef: typeof expedienteRef === 'string' ? expedienteRef : undefined,
+    sourceAgent: String(sourceAgent),
+    riskLevel: riskLevel === 'medio' ? 'medio' : 'alto',
+    contentPreview: String(contentPreview).slice(0, 4000),
+    validationWarnings: Array.isArray(validationWarnings) ? validationWarnings.map(String) : [],
+  });
+
+  return res.json({ item });
+});
+
+app.post('/api/human-review/:id/decision', (req: Request, res: Response) => {
+  const workspaceId = sanitizeWorkspaceId(req);
+  const { status, reviewerName, reviewerMatricula, decisionNotes } = req.body || {};
+
+  if (status !== 'approved' && status !== 'changes_requested' && status !== 'rejected') {
+    return res.status(400).json({ error: 'Estado de decisión inválido (approved, changes_requested o rejected).' });
+  }
+  if (!reviewerName || typeof reviewerName !== 'string' || !reviewerName.trim()) {
+    return res.status(400).json({ error: 'Se requiere el nombre del profesional revisor para aprobar o rechazar.' });
+  }
+
+  const existing = getHumanReviewById(workspaceId, req.params.id);
+  if (!existing) {
+    return res.status(404).json({ error: 'Solicitud de revisión no encontrada en este espacio de trabajo.' });
+  }
+
+  const updated = submitHumanReviewDecision(workspaceId, req.params.id, {
+    status,
+    reviewerName: reviewerName.trim(),
+    reviewerMatricula: typeof reviewerMatricula === 'string' ? reviewerMatricula : undefined,
+    decisionNotes: typeof decisionNotes === 'string' ? decisionNotes : undefined,
+  });
+
+  return res.json({ item: updated });
+});
+
+// 10. Bitácora Auditable Jurídica (#158)
+app.get('/api/audit-trail', (req: Request, res: Response) => {
+  const workspaceId = sanitizeWorkspaceId(req);
+  const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+  const materia = typeof req.query.materia === 'string' ? req.query.materia : undefined;
+  return res.json({
+    workspaceId,
+    entries: getAuditTrail(workspaceId, { category, materia, limit: 100 }),
+  });
+});
+
+// 11. Novedades Normativas Paraguay (#8 / PY-10)
+app.get('/api/normative/updates', async (_req: Request, res: Response) => {
+  const feed = await getNormativeUpdatesFeed();
+  return res.json(feed);
+});
+
+// 12. Privacidad, Mapa de Datos, Aviso y Registro de Incidentes (#141, #142, #146)
+app.get('/api/privacy/compliance', (req: Request, res: Response) => {
+  const workspaceId = sanitizeWorkspaceId(req);
+  return res.json(getPrivacyOverview(workspaceId));
+});
+
+app.post('/api/privacy/compliance', (req: Request, res: Response) => {
+  const workspaceId = sanitizeWorkspaceId(req);
+  const { action } = req.body || {};
+
+  if (action === 'generate_policy') {
+    const policyDraft = generatePrivacyPolicyDraft(
+      String(req.body?.organizationName || ''),
+      workspaceId
+    );
+    const review = createHumanReviewItem(workspaceId, {
+      title: `Aviso de Privacidad (${req.body?.organizationName || workspaceId})`,
+      docType: 'Aviso / Política de Privacidad',
+      materia: 'Constitucional',
+      sourceAgent: '#142 Privacy Policy Agent',
+      riskLevel: 'medio',
+      contentPreview: policyDraft,
+      validationWarnings: [
+        'Verificar entrada en vigor oficial y reglamentación de la Ley 7593/2025 en BACN / Gaceta Oficial.',
+      ],
+    });
+    return res.json({ policyDraft, humanReviewItem: review });
+  }
+
+  if (action === 'report_incident') {
+    const { title, severity = 'media', affectedScope, containmentActions, requiresAuthorityAssessment } = req.body || {};
+    if (!title || !affectedScope) {
+      return res.status(400).json({ error: 'Se requiere título y alcance afectado para registrar un incidente.' });
+    }
+    const incident = addBreachIncident(workspaceId, {
+      title: String(title).slice(0, 140),
+      severity: ['baja', 'media', 'alta', 'critica'].includes(severity) ? severity : 'media',
+      affectedScope: String(affectedScope).slice(0, 300),
+      containmentActions: String(containmentActions || 'Pendiente de contención inicial'),
+      requiresAuthorityAssessment: Boolean(requiresAuthorityAssessment),
+    });
+    return res.json({ incident });
+  }
+
+  return res.status(400).json({ error: 'Acción de cumplimiento no soportada.' });
 });
 
 // --- Mount Vite in dev or static in production ---

@@ -5,6 +5,7 @@ import {
   Briefcase,
   Calculator,
   ClipboardCheck,
+  Cpu,
   FileSearch,
   Home,
   LayoutGrid,
@@ -55,6 +56,7 @@ import {
   HerramientasView,
   ModulosDirectoryView,
 } from './components/workspace/GestionYConfigViews';
+import { AgentesYGobernanzaView } from './components/workspace/AgentesYGobernanzaView';
 import { CentroAuditoriaView } from './components/workspace/CentroAuditoriaView';
 import {
   INITIAL_AUTOMATIONS,
@@ -121,6 +123,7 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
   {
     group: 'Automatización y Control',
     items: [
+      { id: 'agentes', label: 'Ecosistema Multiagente (54)', icon: Cpu },
       { id: 'automatizaciones', label: 'Automatizaciones', icon: Workflow },
       { id: 'configuracion', label: 'Seguridad e Integraciones', icon: Settings },
       { id: 'audit', label: 'Auditoría (/audit)', icon: ClipboardCheck },
@@ -525,14 +528,24 @@ export default function ExistingAppWorkspace({
                       {expedientes.length} expedientes activos · {documents.length} documentos locales · herramientas jurídicas listas.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => navigateTo('modulos')}
-                    className="self-start md:self-auto px-4 py-2.5 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-semibold text-[var(--text)] hover:border-[var(--border-2)] transition cursor-pointer inline-flex items-center gap-1.5"
-                  >
-                    <span>Explorar los 15 módulos</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex flex-wrap gap-2 self-start md:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('agentes')}
+                      className="px-4 py-2.5 min-h-[40px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold hover:opacity-90 transition cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <Cpu className="w-3.5 h-3.5" />
+                      <span>54 Agentes y Control (#157)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('modulos')}
+                      className="px-4 py-2.5 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-semibold text-[var(--text)] hover:border-[var(--border-2)] transition cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <span>Explorar los 15 módulos</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* 4 Accesos Directos Operativos */}
@@ -814,6 +827,7 @@ export default function ExistingAppWorkspace({
               onSaveClientes={setClientes}
               tasks={tasks}
               onSaveTasks={setTasks}
+              onAddTasksBatch={(newTasks) => setTasks((prev) => [...newTasks, ...prev])}
               onOpenCaseInChat={(exp) => {
                 setActiveExpedienteId(exp.id);
                 setMateria(exp.fuero);
@@ -848,6 +862,17 @@ export default function ExistingAppWorkspace({
             />
           )}
 
+          {activeSection === 'agentes' && (
+            <AgentesYGobernanzaView
+              currentUser={currentUser}
+              onAddClient={(cli) => setClientes((prev) => [cli, ...prev])}
+              onAddTasksBatch={(newTasks) => setTasks((prev) => [...newTasks, ...prev])}
+              onNavigateSection={navigateTo}
+              onOpenChatWithQuery={(q, m) => openChatWithQuery(q, m)}
+              onBackToHome={() => navigateTo('dashboard')}
+            />
+          )}
+
           {activeSection === 'automatizaciones' && (
             <AutomatizacionesView
               rules={automations}
@@ -874,6 +899,7 @@ export default function ExistingAppWorkspace({
               currentUser={currentUser}
               onOpenAuthModal={onOpenAuthModal || (() => {})}
               onLogout={onLogout || (() => {})}
+              onNavigateSection={navigateTo}
               onBackToHome={() => navigateTo('dashboard')}
             />
           )}

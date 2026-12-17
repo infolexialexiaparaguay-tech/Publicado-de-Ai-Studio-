@@ -5,8 +5,10 @@ import {
   Building2,
   CheckCircle2,
   Download,
+  Lock,
   Plus,
   RefreshCw,
+  Scale,
   ShieldCheck,
   Trash2,
   Upload,
@@ -26,7 +28,11 @@ import {
   type ModuleCategory,
 } from '../../data/institutionalContent';
 import { WorkspaceVisualHeader } from './WorkspaceVisualHeader';
-import { persistenceService } from '../../services/persistence';
+import {
+  getWorkspaceRequestHeaders,
+  getWorkspaceScope,
+  persistenceService,
+} from '../../services/persistence';
 import type {
   AutomationRule,
   CaseRecord,
@@ -34,6 +40,26 @@ import type {
   PanelStatusResponse,
   StudyTask,
 } from './workspaceTypes';
+
+interface CaseAnalysisPayload {
+  executiveDiagnosis: string;
+  claimsAndDefenses: {
+    claims: string[];
+    possibleDefenses: string[];
+    applicableNormsPy: string[];
+  };
+  timeline: Array<{ dateOrStage: string; event: string; source: string }>;
+  evidenceMatrix: Array<{
+    fact: string;
+    evidenceItem: string;
+    status: 'acreditado' | 'parcial' | 'faltante';
+    proceduralNote: string;
+  }>;
+  evidenceGaps: string[];
+  hearingChecklist: string[];
+  suggestedTasks: Array<{ title: string; urgency: 'alta' | 'media' | 'baja' }>;
+  privateDocsAnalyzedCount?: number;
+}
 
 /* ============================================================================
    EXPEDIENTES, CLIENTES CRM Y ESTUDIO JURIDICO (Módulos 05, 06, 12)
@@ -45,6 +71,7 @@ interface ExpedientesViewProps {
   onSaveClientes: (next: ClientRecord[]) => void;
   tasks: StudyTask[];
   onSaveTasks: (next: StudyTask[]) => void;
+  onAddTasksBatch?: (newTasks: StudyTask[]) => void;
   onOpenCaseInChat: (exp: CaseRecord) => void;
   onOpenCaseInRedactor: (exp: CaseRecord) => void;
   onBackToHome?: () => void;
@@ -57,11 +84,18 @@ export const ExpedientesView: React.FC<ExpedientesViewProps> = ({
   onSaveClientes,
   tasks,
   onSaveTasks,
+  onAddTasksBatch,
   onOpenCaseInChat,
   onOpenCaseInRedactor,
   onBackToHome,
 }) => {
   const [subTab, setSubTab] = useState<'expedientes' | 'clientes' | 'estudio'>('expedientes');
+  const [analyzingExpId, setAnalyzingExpId] = useState<string | null>(null);
+  const [caseAnalysisByExpId, setCaseAnalysisByExpId] = useState<
+    Record<string, CaseAnalysisPayload>
+  >({});
+  const [caseAnalysisErrorById, setCaseAnalysisErrorById] = useState<Record<string, string>>({});
+  const [taskAddedNoticeById, setTaskAddedNoticeById] = useState<Record<string, string>>({});
 
   const [newExp, setNewExp] = useState({
     expediente: '',
@@ -137,6 +171,55 @@ export const ExpedientesView: React.FC<ExpedientesViewProps> = ({
       expedienteRef: expedientes[0]?.expediente || '',
       vencimiento: '',
     });
+  };
+
+  const handleAnalyzeCase = async (exp: CaseRecord) => {
+    setAnalyzingExpId(exp.id);
+    setCaseAnalysisErrorById((prev) => {
+      const copy = { ...prev };
+      delete copy[exp.id];
+      return copy;
+    });
+    try {
+      const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.casesAnalyze), {
+        method: 'POST',
+        headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ expediente: exp }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || `HTTP ${res.status}`);
+      }
+      setCaseAnalysisByExpId((prev) => ({ ...prev, [exp.id]: json as CaseAnalysisPayload }));
+    } catch (err) {
+      setCaseAnalysisErrorById((prev) => ({
+        ...prev,
+        [exp.id]: err instanceof Error ? err.message : 'No se pudo analizar el expediente.',
+      }));
+    } finally {
+      setAnalyzingExpId(null);
+    }
+  };
+
+  const handleImportSuggestedTasks = (exp: CaseRecord, analysis: CaseAnalysisPayload) => {
+    if (!analysis.suggestedTasks || analysis.suggestedTasks.length === 0) return;
+    const generated: StudyTask[] = analysis.suggestedTasks.map((t, idx) => ({
+      id: `tsk-case-${Date.now()}-${idx}`,
+      titulo: `[${t.urgency.toUpperCase()}] ${t.title}`,
+      responsable: 'Equipo Jurídico',
+      expedienteRef: exp.expediente,
+      vencimiento: 'Según plazo procesal',
+      completada: false,
+    }));
+    if (onAddTasksBatch) {
+      onAddTasksBatch(generated);
+    } else {
+      onSaveTasks([...generated, ...tasks]);
+    }
+    setTaskAddedNoticeById((prev) => ({
+      ...prev,
+      [exp.id]: `${generated.length} tarea(s) agregadas a Tareas del Estudio (#116).`,
+    }));
   };
 
   return (
@@ -286,12 +369,135 @@ export const ExpedientesView: React.FC<ExpedientesViewProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={analyzingExpId === exp.id}
+                      onClick={() => void handleAnalyzeCase(exp)}
+                      className="px-4 py-2 min-h-[40px] rounded-xl border border-[#2F5FFF]/40 dark:border-[#D6B25E]/40 bg-[var(--surface-2)] text-xs font-semibold text-[#2F5FFF] dark:text-[#E7C878] hover:border-[#2F5FFF] dark:hover:border-[#D6B25E] transition cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Scale className="w-3.5 h-3.5" />
+                      <span>
+                        {analyzingExpId === exp.id
+                          ? 'Analizando (#32/#38/#106)...'
+                          : 'Análisis Integral y Evidencia IA'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onOpenCaseInRedactor(exp)}
                       className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-medium text-[var(--text)] hover:border-[var(--border-2)] transition cursor-pointer"
                     >
                       Redactar escrito
                     </button>
                   </div>
+
+                  {caseAnalysisErrorById[exp.id] && (
+                    <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-300/60 text-xs text-red-900 dark:text-red-200">
+                      {caseAnalysisErrorById[exp.id]}
+                    </div>
+                  )}
+
+                  {caseAnalysisByExpId[exp.id] && (() => {
+                    const analysis = caseAnalysisByExpId[exp.id];
+                    return (
+                      <div className="mt-3 pt-4 border-t border-[var(--border)] space-y-4 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono-tech font-semibold lex-gold-text">
+                            Agentes #32 Estrategia · #38 Cronología · #37/#106 Matriz Probatoria
+                          </span>
+                          <span className="font-mono-tech text-[11px] text-[var(--text-3)]">
+                            Piezas privadas analizadas: {analysis.privateDocsAnalyzedCount ?? 0}
+                          </span>
+                        </div>
+
+                        <p className="text-[var(--text-2)] leading-relaxed bg-[var(--surface-2)] p-3.5 rounded-2xl border border-[var(--border)]">
+                          <strong className="text-[var(--text)]">Diagnóstico ejecutivo: </strong>
+                          {analysis.executiveDiagnosis}
+                        </p>
+
+                        <div className="grid md:grid-cols-2 gap-3">
+                          <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] space-y-1.5">
+                            <div className="font-semibold text-[var(--text)]">
+                              Cronología Procesal (#38)
+                            </div>
+                            {analysis.timeline.map((t, idx) => (
+                              <div key={idx} className="text-[var(--text-2)]">
+                                <span className="font-mono-tech text-[var(--text)]">{t.dateOrStage}:</span>{' '}
+                                {t.event}
+                              </div>
+                            ))}
+                          </div>
+                          <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] space-y-1.5">
+                            <div className="font-semibold text-[var(--text)]">
+                              Brechas Probatorias y Audiencia (#37)
+                            </div>
+                            {analysis.evidenceGaps.map((g, idx) => (
+                              <div key={idx} className="text-amber-700 dark:text-amber-300">
+                                • {g}
+                              </div>
+                            ))}
+                            {analysis.hearingChecklist.length > 0 && (
+                              <div className="pt-1 text-[11px] text-[var(--text-3)]">
+                                Checklist audiencia: {analysis.hearingChecklist.join(' · ')}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {analysis.evidenceMatrix.length > 0 && (
+                          <div className="overflow-x-auto rounded-2xl border border-[var(--border)]">
+                            <table className="w-full text-left border-collapse text-[11.5px]">
+                              <thead>
+                                <tr className="bg-[var(--surface-2)] border-b border-[var(--border)] text-[var(--text-3)] font-mono-tech">
+                                  <th className="py-2 px-3">Hecho controvertido</th>
+                                  <th className="py-2 px-3">Medio probatorio</th>
+                                  <th className="py-2 px-3">Estado</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[var(--border)]">
+                                {analysis.evidenceMatrix.map((ev, idx) => (
+                                  <tr key={idx}>
+                                    <td className="py-2 px-3 text-[var(--text)]">{ev.fact}</td>
+                                    <td className="py-2 px-3 text-[var(--text-2)]">
+                                      {ev.evidenceItem}
+                                    </td>
+                                    <td className="py-2 px-3 font-mono-tech whitespace-nowrap">
+                                      <span
+                                        className={
+                                          ev.status === 'acreditado'
+                                            ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                            : ev.status === 'parcial'
+                                              ? 'text-amber-700 dark:text-amber-300 font-semibold'
+                                              : 'text-red-600 dark:text-red-400 font-semibold'
+                                        }
+                                      >
+                                        {ev.status}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        {analysis.suggestedTasks.length > 0 && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleImportSuggestedTasks(exp, analysis)}
+                              className="px-3.5 py-2 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold cursor-pointer hover:opacity-90"
+                            >
+                              Convertir {analysis.suggestedTasks.length} acciones en Tareas del Estudio (#116)
+                            </button>
+                            {taskAddedNoticeById[exp.id] && (
+                              <span className="text-emerald-700 dark:text-emerald-300 font-medium">
+                                {taskAddedNoticeById[exp.id]}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               ))
             )}
@@ -969,6 +1175,7 @@ interface ConfiguracionViewProps {
   currentUser: UserSession | null;
   onOpenAuthModal: () => void;
   onLogout: () => void;
+  onNavigateSection?: (section: WorkspaceSectionId) => void;
   onBackToHome?: () => void;
 }
 
@@ -978,8 +1185,10 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
   currentUser,
   onOpenAuthModal,
   onLogout,
+  onNavigateSection,
   onBackToHome,
 }) => {
+  const workspaceScope = getWorkspaceScope();
   const [panelData, setPanelData] = useState<PanelStatusResponse | null>(null);
   const [loadingPanel, setLoadingPanel] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -1138,6 +1347,25 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
             </div>
             {backupNotice && (
               <p className="text-xs text-[var(--text-2)]">{backupNotice}</p>
+            )}
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] text-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[var(--text-2)]">
+              <Lock className="w-3.5 h-3.5 lex-gold-text shrink-0" />
+              <span>
+                Aislamiento por Workspace (#155):{' '}
+                <strong className="font-mono-tech text-[var(--text)]">{workspaceScope}</strong>
+              </span>
+            </div>
+            {onNavigateSection && (
+              <button
+                type="button"
+                onClick={() => onNavigateSection('agentes')}
+                className="text-xs font-semibold text-[#2F5FFF] dark:text-[#E7C878] hover:underline cursor-pointer"
+              >
+                Abrir Gobernanza y 54 Agentes →
+              </button>
             )}
           </div>
 

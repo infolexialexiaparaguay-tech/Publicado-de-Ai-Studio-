@@ -106,17 +106,20 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
     setRunningId(tc.id);
     const t0 = performance.now();
     try {
-      const targetEndpoint =
-        tc.endpoint === '/api/analyze-document'
-          ? INTEGRATION_CONFIG.ENDPOINTS.analyzeDocument
-          : tc.endpoint === '/api/draft-document'
-            ? INTEGRATION_CONFIG.ENDPOINTS.draftDocument
-            : INTEGRATION_CONFIG.ENDPOINTS.chat;
+      const endpointMap: Record<AuditTestCase['endpoint'], string> = {
+        '/api/chat': INTEGRATION_CONFIG.ENDPOINTS.chat,
+        '/api/analyze-document': INTEGRATION_CONFIG.ENDPOINTS.analyzeDocument,
+        '/api/draft-document': INTEGRATION_CONFIG.ENDPOINTS.draftDocument,
+        '/api/agents/governance': INTEGRATION_CONFIG.ENDPOINTS.agentsGovernance,
+        '/api/documents/validate': INTEGRATION_CONFIG.ENDPOINTS.documentsValidate,
+      };
+      const targetEndpoint = endpointMap[tc.endpoint] || INTEGRATION_CONFIG.ENDPOINTS.chat;
+      const method = tc.method || 'POST';
 
       const res = await fetch(buildApiEndpoint(targetEndpoint), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(tc.payload),
+        method,
+        headers: method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
+        ...(method === 'POST' ? { body: JSON.stringify(tc.payload) } : {}),
       });
       const data = await res.json();
       const latencyMs = Math.round(performance.now() - t0);
@@ -124,6 +127,8 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
         data.text ||
         data.draftText ||
         data.resumen ||
+        (data.summary ? `Total agentes: ${data.summary.totalCatalogAgents} · Operativos: ${data.summary.operationalCount}` : '') ||
+        (typeof data.scorePct === 'number' ? `Puntaje validación: ${data.scorePct}% · Estado: ${data.status} · Faltantes: ${(data.missingPlaceholders || []).length}` : '') ||
         data.error ||
         data.message ||
         JSON.stringify(data);

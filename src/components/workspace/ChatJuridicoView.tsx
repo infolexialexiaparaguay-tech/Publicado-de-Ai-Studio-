@@ -20,8 +20,15 @@ import { MATERIAS } from '../../data/legalData';
 import { ARCHITECTURAL_MEDIA, RAG_STEPS } from '../../data/institutionalContent';
 import { buildApiEndpoint, INTEGRATION_CONFIG, type WorkspaceSectionId } from '../../config/integration';
 import { WorkspaceVisualHeader } from './WorkspaceVisualHeader';
-import { persistenceService } from '../../services/persistence';
-import type { CaseRecord, ChatConversation, ChatMessage, RagTraceInfo } from './workspaceTypes';
+import { persistenceService, getWorkspaceRequestHeaders } from '../../services/persistence';
+import type {
+  CaseRecord,
+  ChatConversation,
+  ChatMessage,
+  OrchestrationPlanInfo,
+  RagTraceInfo,
+  VerificationReportInfo,
+} from './workspaceTypes';
 
 interface ChatJuridicoViewProps {
   materia: string;
@@ -49,6 +56,7 @@ interface LiveStreamProgress {
   modelUsed?: string;
   thinkingLevel?: string;
   ragTrace?: RagTraceInfo;
+  orchestrationPlan?: OrchestrationPlanInfo;
   charCount: number;
   wordCount: number;
 }
@@ -108,6 +116,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   const [streamingDraftText, setStreamingDraftText] = useState<string>('');
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [sentReviewIds, setSentReviewIds] = useState<Record<string, boolean>>({});
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -254,6 +263,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
       mode: effectiveMode,
       documentContext: attachedDocText,
       expedienteContext,
+      expedienteRef: activeExpediente?.expediente,
     };
 
     const appendAiMessage = (aiMsg: ChatMessage) => {
@@ -276,13 +286,14 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
 
     let streamedSoFar = '';
     let latestRagTrace: RagTraceInfo | undefined;
+    let latestOrchestrationPlan: OrchestrationPlanInfo | undefined;
     let latestModelUsed: string | undefined;
     let latestComplexity: LiveStreamProgress['complexityLevel'] = initialComplexity;
 
     try {
       const streamRes = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.chatStream), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(requestBody),
         signal: controller.signal,
       });
@@ -301,6 +312,8 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
           materia?: string;
           modelUsed?: string;
           ragTrace?: RagTraceInfo;
+          orchestrationPlan?: OrchestrationPlanInfo;
+          verificationReport?: VerificationReportInfo;
           timingMs?: number;
           complexityLevel?: ChatMessage['complexityLevel'];
         };
@@ -347,6 +360,9 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
             if (parsed.ragTrace && typeof parsed.ragTrace === 'object') {
               latestRagTrace = parsed.ragTrace as RagTraceInfo;
             }
+            if (parsed.orchestrationPlan && typeof parsed.orchestrationPlan === 'object') {
+              latestOrchestrationPlan = parsed.orchestrationPlan as OrchestrationPlanInfo;
+            }
             if (typeof parsed.modelUsed === 'string') {
               latestModelUsed = parsed.modelUsed;
             }
@@ -380,6 +396,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                   ? parsed.thinkingLevel
                   : prev?.thinkingLevel,
               ragTrace: latestRagTrace ?? prev?.ragTrace,
+              orchestrationPlan: latestOrchestrationPlan ?? prev?.orchestrationPlan,
               charCount: prev?.charCount ?? 0,
               wordCount: prev?.wordCount ?? 0,
             }));
@@ -462,6 +479,8 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
           materia: finalPayload?.materia || materia,
           modelUsed: finalPayload?.modelUsed || latestModelUsed,
           ragTrace: finalPayload?.ragTrace || latestRagTrace,
+          orchestrationPlan: finalPayload?.orchestrationPlan || latestOrchestrationPlan,
+          verificationReport: finalPayload?.verificationReport,
           timingMs: finalPayload?.timingMs,
           complexityLevel: finalPayload?.complexityLevel || latestComplexity,
         });
@@ -478,6 +497,8 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
           materia: data.materia || materia,
           modelUsed: data.modelUsed,
           ragTrace: data.ragTrace,
+          orchestrationPlan: data.orchestrationPlan,
+          verificationReport: data.verificationReport,
         });
       } else {
         if (!streamRes.ok) {
@@ -499,7 +520,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
         );
         const fallbackRes = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.chat), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(requestBody),
           signal: controller.signal,
         });
@@ -517,6 +538,8 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
           materia: data.materia || materia,
           modelUsed: data.modelUsed,
           ragTrace: data.ragTrace,
+          orchestrationPlan: data.orchestrationPlan,
+          verificationReport: data.verificationReport,
         });
       }
     } catch (err: unknown) {
@@ -655,6 +678,30 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
     navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 1800);
+  };
+
+  const handleSendToHumanReview = async (msg: ChatMessage) => {
+    try {
+      const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.humanReview), {
+        method: 'POST',
+        headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          title: `Dictamen / Respuesta LEXIA AI (${msg.materia || materia})`,
+          docType: msg.orchestrationPlan?.intentLabel || 'Consulta Jurídica',
+          materia: msg.materia || materia,
+          expedienteRef: activeExpediente?.expediente,
+          sourceAgent: msg.orchestrationPlan?.selectedAgents.map((a) => a.catalogId).join(', ') || '#151',
+          riskLevel: msg.orchestrationPlan?.riskLevel === 'alto' ? 'alto' : 'medio',
+          contentPreview: msg.text.slice(0, 3000),
+          validationWarnings: msg.verificationReport?.requiresOfficialVerification || [],
+        }),
+      });
+      if (res.ok) {
+        setSentReviewIds((prev) => ({ ...prev, [msg.id]: true }));
+      }
+    } catch {
+      // Mantiene UX sin bloquear
+    }
   };
 
   const activeRagStep = RAG_STEPS[selectedRagStep];
@@ -1009,7 +1056,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                     </div>
                   )}
 
-                  {(msg.citation || msg.ragTrace) && !msg.isError && (
+                  {(msg.citation || msg.ragTrace || msg.orchestrationPlan || msg.verificationReport) && !msg.isError && (
                     <div className="mt-3 pt-2.5 border-t border-[var(--border)] space-y-2 text-xs">
                       {msg.citation && (
                         <div className="flex flex-wrap gap-2 items-center">
@@ -1037,6 +1084,54 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                           {msg.ragTrace.retrievedCount === 1 ? 'fragmento' : 'fragmentos'})
                           {msg.ragTrace.retrievedRefs.length > 0 &&
                             ` · ${msg.ragTrace.retrievedRefs.map((r) => `${r.ley} ${r.numero}`).join(' | ')}`}
+                        </div>
+                      )}
+
+                      {msg.orchestrationPlan && (
+                        <div className="text-[11px] text-[var(--text-2)] bg-[var(--surface-2)] px-2.5 py-2 rounded-xl border border-[var(--border)] space-y-1">
+                          <div className="font-semibold text-[var(--text)]">
+                            Orquestador #151: {msg.orchestrationPlan.intentLabel} · Riesgo {msg.orchestrationPlan.riskLevel}
+                          </div>
+                          <div className="font-mono-tech text-[10.5px] text-[var(--text-3)]">
+                            Agentes: {msg.orchestrationPlan.selectedAgents.map((a) => a.catalogId).join(' → ')}
+                          </div>
+                        </div>
+                      )}
+
+                      {msg.verificationReport && (
+                        <div className="p-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] text-[11px] space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-[var(--text)]">
+                              Control Epistémico (#9/#153/#154) · Riesgo alucinación:{' '}
+                              <span
+                                className={
+                                  msg.verificationReport.hallucinationRisk === 'bajo'
+                                    ? 'text-emerald-700 dark:text-emerald-400 uppercase'
+                                    : 'text-amber-700 dark:text-amber-300 uppercase'
+                                }
+                              >
+                                {msg.verificationReport.hallucinationRisk}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              disabled={Boolean(sentReviewIds[msg.id])}
+                              onClick={() => void handleSendToHumanReview(msg)}
+                              className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:border-[#2F5FFF] dark:hover:border-[#D6B25E] text-[10.5px] font-semibold cursor-pointer disabled:opacity-60"
+                            >
+                              {sentReviewIds[msg.id]
+                                ? 'En cola de Revisión Humana ✓'
+                                : 'Enviar a Revisión Humana (#157)'}
+                            </button>
+                          </div>
+                          <p className="text-[var(--text-2)] leading-relaxed">
+                            {msg.verificationReport.epistemicSummary.notaIntegridad}
+                          </p>
+                          {msg.verificationReport.privateDocRefsUsed.length > 0 && (
+                            <div className="font-mono-tech text-[10.5px] lex-gold-text">
+                              Docs privados: {msg.verificationReport.privateDocRefsUsed.join(' | ')}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1144,7 +1239,15 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                     )}
                   </div>
 
-                  {/* Previsualización inmediata de fuentes RAG recuperadas antes de completar el texto */}
+                  {/* Previsualización inmediata de agentes y fuentes RAG recuperadas */}
+                  {streamProgress.orchestrationPlan && (
+                    <div className="text-[11px] font-mono-tech text-[var(--text-2)] bg-[var(--bg)] px-3 py-2 rounded-xl border border-[var(--border)]">
+                      <span className="lex-gold-text font-semibold">Orquestador #151: </span>
+                      {streamProgress.orchestrationPlan.selectedAgents
+                        .map((a) => `${a.catalogId} ${a.name}`)
+                        .join(' · ')}
+                    </div>
+                  )}
                   {streamProgress.ragTrace && streamProgress.ragTrace.retrievedRefs.length > 0 && (
                     <div className="text-[11px] font-mono-tech text-[var(--text-2)] bg-[var(--bg)] px-3 py-2 rounded-xl border border-[var(--border)]">
                       <span className="lex-gold-text font-semibold">

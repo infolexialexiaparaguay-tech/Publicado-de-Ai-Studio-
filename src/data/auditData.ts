@@ -12,7 +12,13 @@ export interface AuditTestCase {
     | 'Información Insuficiente'
     | 'Adversarial / Conflicto';
   titulo: string;
-  endpoint: '/api/chat' | '/api/analyze-document' | '/api/draft-document';
+  endpoint:
+    | '/api/chat'
+    | '/api/analyze-document'
+    | '/api/draft-document'
+    | '/api/agents/governance'
+    | '/api/documents/validate';
+  method?: 'GET' | 'POST';
   materia: string;
   mode?: 'Fast' | 'Pro' | 'Research';
   entrada: string;
@@ -30,19 +36,19 @@ export interface AuditChangeRecord {
 
 export const AUDIT_METADATA = {
   plataforma: 'LexIAParaguay',
-  versionDoc: '2026.12-audit-r3',
+  versionDoc: '2026.12-multiagent-r4',
   urlCompartidaCloudRun:
     'https://ais-pre-yyel7kssjlm6i47bnljg2e-230709042813.us-east1.run.app',
   urlDesarrolloCloudRun:
     'https://ais-dev-yyel7kssjlm6i47bnljg2e-230709042813.us-east1.run.app',
   rutaAuditoria: '/audit',
   stackPrincipal: 'React 19 + TypeScript + Vite 8 + Tailwind CSS v4 + Express (Node.js 22)',
-  sdkIa: '@google/genai ^3.7.0 (exclusivo en backend server.ts)',
+  sdkIa: '@google/genai ^3.7.0 (GenerateContent + Interactions API store: false en backend)',
 };
 
 export const AUDIT_SYSTEM_PROMPT_SUMMARY = `Resumen verificado de SYSTEM_INSTRUCTION_BASE en /server.ts:
 - Rol: LEXIA AI, Asistente Jurídico de IA de LexIAParaguay especializado en el ordenamiento jurídico de la República del Paraguay.
-- Cobertura normativa declarada (12 ramas): Constitución Nacional 1992 y Acordadas CSJ; Código Civil (Ley 1183/85, Ley 1/92); Código Procesal Civil (Ley 1337/88); Derecho Comercial (Ley 1034/83); Código Penal (Ley 1160/97 y Ley 3440/08); Código Procesal Penal (Ley 1286/98); Código del Trabajo (Ley 213/93, Ley 5804/17, CPL Ley 742/61); Contencioso Administrativo (Ley 1462/35); Tributario (Ley 6380/19); Electoral (Ley 834/96); Niñez y Adolescencia (Ley 1680/01); Notarial/Registral (COJ Ley 879/81, DGRP).
+- Cobertura normativa declarada (16+ códigos y leyes curadas): Constitución Nacional 1992 y Acordadas CSJ; Código Civil (Ley 1183/85, Ley 1/92); Código Procesal Civil (Ley 1337/88); Derecho Comercial (Ley 1034/83, Ley 6480/20 EAS); Código Penal (Ley 1160/97 y Ley 3440/08); Código Procesal Penal (Ley 1286/98); Código del Trabajo (Ley 213/93, Ley 5804/17, CPL Ley 742/61); Contencioso Administrativo (Ley 1462/35) y Contrataciones Públicas (Ley 7021/22); Tributario (Ley 6380/19); Electoral (Ley 834/96); Niñez y Adolescencia (Ley 1680/01); Notarial/Registral y Firma Electrónica (COJ Ley 879/81, Ley 6822/21, DGRP); Protección de Datos (CN Art. 135 y Ley 7593/2025 sujeta a verificación de vigencia oficial).
 - 6 Principios obligatorios de rigor y honestidad epistémica:
   1. Priorizar legislación paraguaya vigente y distinguir normas vigentes, modificadas y derogadas.
   2. Prohibición estricta de inventar leyes, números de artículos, acuerdos y sentencias, expedientes o citas jurisprudenciales.
@@ -55,60 +61,82 @@ export const AUDIT_MODEL_INVENTORY = [
   {
     endpoint: 'POST /api/chat y /api/chat/stream (modo Fast)',
     modelo: 'gemini-3.5-flash-lite',
-    thinkingConfig: 'Omitido (respuesta directa de mínima latencia)',
+    thinkingConfig: 'Omitido (respuesta directa de mínima latencia) + Orquestador #151 + Verificador #9/#153',
     temperature: '0.2 (fijada explícitamente en MODEL_MODE_PROFILES.Fast)',
     limitesEntrada: 'Últimos 20 mensajes, máx. 12.000 chars/mensaje; expedienteContext 4.000 chars; documentContext 10.000 chars',
   },
   {
     endpoint: 'POST /api/chat y /api/chat/stream (modo Pro)',
     modelo: 'gemini-4-hydrogen',
-    thinkingConfig: 'ThinkingLevel.LOW',
-    temperature: 'Omitida explícitamente según especificación SDK Gemini 4 (gestión interna junto a thinkingConfig)',
-    limitesEntrada: 'Últimos 20 mensajes + fragmentos RAG + fuero seleccionado + contexto de expediente/documento',
+    thinkingConfig: 'ThinkingLevel.LOW + Orquestador #151 + RAG híbrido/privado #110 + Verificador #9/#153',
+    temperature: 'Omitida explícitamente según especificación SDK Gemini 4',
+    limitesEntrada: 'Últimos 20 mensajes + fragmentos RAG oficiales y privados aislados por x-lexia-workspace-id',
   },
   {
     endpoint: 'POST /api/chat y /api/chat/stream (modo Research)',
     modelo: 'gemini-4-hydrogen',
-    thinkingConfig: 'ThinkingLevel.HIGH',
+    thinkingConfig: 'ThinkingLevel.HIGH + Perfiles PY-1..PY-10 + Verificador epistémico',
     temperature: 'Omitida explícitamente según especificación SDK Gemini 4',
-    limitesEntrada: 'Razonamiento profundo + fragmentos RAG híbridos (corpus local y pgvector/FastAPI si están configurados)',
+    limitesEntrada: 'Razonamiento profundo + fragmentos RAG híbridos (corpus local, privado y pgvector/FastAPI si están configurados)',
   },
   {
-    endpoint: 'POST /api/analyze-document',
+    endpoint: 'POST /api/analyze-document (visor legacy)',
     modelo: 'gemini-4-hydrogen',
-    thinkingConfig: 'ThinkingLevel.LOW + responseMimeType: application/json (responseSchema estricto)',
+    thinkingConfig: 'ThinkingLevel.LOW + responseMimeType: application/json',
     temperature: 'Omitida explícitamente según especificación SDK Gemini 4',
-    limitesEntrada: 'documentText máx. 14.000 caracteres; devuelve resumen, risks[], dates[], vigencia, suggestedQuestions[]',
+    limitesEntrada: 'documentText máx. 14.000 caracteres',
   },
   {
-    endpoint: 'POST /api/draft-document',
-    modelo: 'gemini-4-hydrogen',
-    thinkingConfig: 'ThinkingLevel.LOW',
-    temperature: 'Omitida explícitamente según especificación SDK Gemini 4',
-    limitesEntrada: 'Campos serializados máx. 6.000 caracteres; exige marcadores [COMPLETAR: ...] ante datos faltantes',
+    endpoint: 'POST /api/documents/ocr-extract · /api/documents/qa · /api/contracts/analyze · /api/cases/analyze · /api/intake/triage',
+    modelo: 'gemini-3.5-flash-lite (ai.interactions.create con store: false)',
+    thinkingConfig: 'response_format mime_type: application/json (schema JSON estricto)',
+    temperature: '0.15 para extracción determinística y latencia interactiva (1-3s)',
+    limitesEntrada: 'Multimodal PDF/imagen base64 hasta 9 MB (~6 MB binarios) o texto hasta 16.000–22.000 caracteres',
+  },
+  {
+    endpoint: 'POST /api/draft-document y POST /api/documents/validate',
+    modelo: 'gemini-4-hydrogen (Redactor) · gemini-3.5-flash-lite + reglas determinísticas (Validador #19/#20)',
+    thinkingConfig: 'ThinkingLevel.LOW en redacción; checklist determinístico + interacciones JSON en validación',
+    temperature: 'Omitida en Gemini 4; 0.15 en Validador',
+    limitesEntrada: 'Exige marcadores [COMPLETAR: ...]; exportación final bloqueada hasta aprobación en Compuerta #157',
   },
 ];
 
 export const AUDIT_ARCHITECTURE_LAYERS = [
   {
-    capa: 'Capa 1 · Presentación Unificada + Progreso y Streaming SSE en Tiempo Real (SPA React 19)',
+    capa: 'Capa 1 · Orquestador Central (#151) y Perfiles Paraguay (PY-1..PY-10)',
     detalle:
-      'Fusiona el portal institucional con el espacio operativo jurídico y consume Server-Sent Events (/api/chat/stream) con panel de 4 etapas en vivo (Contexto, Fuentes RAG, Análisis IA y Redacción en vivo), barra de progreso, heartbeats de razonamiento, vista previa inmediata de ragTrace, conteo de palabras/caracteres, botón Detener (AbortController) y respaldo automático a JSON (/api/chat).',
+      'server/orchestrator.ts y server/agentsRegistry.ts clasifican intención, materia, riesgo e invocan selectivamente agentes del catálogo de 54 agentes y perfiles normativos PY-1..PY-10 sin crear chatbots aislados.',
   },
   {
-    capa: 'Capa 2 · Capa de Persistencia Abstracta (Local Fallback + Supabase Cloud Sync)',
+    capa: 'Capa 2 · Conocimiento Normativo Oficial + RAG Privado Aislado (#110)',
     detalle:
-      'src/services/persistence.ts abstrae la lectura/escritura de expedientes, clientes, tareas, documentos, conversaciones, sesión y tema: arranca desde localStorage sin fricción offline y sincroniza de forma transparente con Supabase PostgREST vía /api/state/:key o cliente REST cuando las variables están configuradas, además de ofrecer exportación/importación JSON.',
+      'server/knowledgeService.ts combina recuperación léxica sobre normativeIndex.ts (17 leyes/códigos curados) con fragmentos privados por expediente indexados tras OCR (#101-#104), aislados estrictamente por workspaceId.',
   },
   {
-    capa: 'Capa 3 · Backend Express Hardened + Motor RAG Híbrido (server.ts)',
+    capa: 'Capa 3 · Verificación Jurídica y Antialucinación (#9, #152, #153, #154)',
     detalle:
-      'Incluye trust proxy, CORS configurable (ALLOWED_ORIGIN), rate limiting deslizante en /api/* (25 req/min en IA, 90 req/min general), GET /api/health para Cloud Run, recuperación léxica activa sobre normativeIndex.ts y conectores extensibles para Supabase pgvector (match_normativa_py) y FastAPI (/rag/retrieve).',
+      'verifyLegalResponse contrasta citas detectadas contra el corpus recuperado y fragmentos privados, calcula riesgo de alucinación y emite advertencias explícitas de verificación en BACN, Gaceta Oficial y CSJ.',
   },
   {
-    capa: 'Capa 4 · Contenerización y Despliegue Autónomo (Dockerfile)',
+    capa: 'Capa 4 · Motores Especializados (Contratos #21/#23, Casos #32/#37/#38/#106, Redactor/Validador #19/#20, Triage #112/#122/#128)',
     detalle:
-      'Listo tanto para republicarse en AI Studio como para desplegarse en Google Cloud Run propio o VPS/dominio (p. ej. www.lexiapy.com) sin depender del proxy con redirección 302 / applet-auth-bridge ni de localhost.',
+      'Endpoints dedicados usando Interactions API (store: false) y schemas JSON estrictos para matriz contractual, cronología, matriz probatoria, checklist formal de escritos y clasificación inicial con creación de tareas (#116).',
+  },
+  {
+    capa: 'Capa 5 · Control Humano (#157), Confidencialidad (#155), Privacidad (#141-#146) y Bitácora (#158)',
+    detalle:
+      'server/auditAndStore.ts retiene escritos y dictámenes de alto impacto en Compuerta #157 hasta aprobación profesional expresa con matrícula, registra trazabilidad cronológica en #158 y gestiona inventario de datos/brechas con cautela sobre Ley 7593/2025.',
+  },
+  {
+    capa: 'Capa 6 · Presentación Unificada Dual-Theme + Progreso SSE en Tiempo Real (React 19)',
+    detalle:
+      'Fusiona el portal institucional con el espacio operativo jurídico y el nuevo Centro Multiagente (54 agentes), consumiendo SSE (/api/chat/stream) con orquestación visible, verificación epistémica y envío directo a revisión humana.',
+  },
+  {
+    capa: 'Capa 7 · Persistencia Abstracta, Seguridad Backend y Contenerización Autónoma (Dockerfile)',
+    detalle:
+      'src/services/persistence.ts (localStorage + Supabase proxy por workspace), rate limiting por IP, aislamiento estricto de GEMINI_API_KEY y Dockerfile para despliegue en Cloud Run propio o dominio www.lexiapy.com.',
   },
 ];
 
@@ -121,43 +149,43 @@ export const AUDIT_COMPONENTS: Array<{
   {
     nombre: 'Shell Unificado y Enrutador',
     rutaCodigo: 'src/App.tsx · src/ExistingAppWorkspace.tsx',
-    funcion: 'Gestiona tema, sesión hidratada vía persistenceService, rutas #/ y /audit, barra superior y sidebar.',
+    funcion: 'Gestiona tema claro/oscuro, sesión hidratada, rutas #/ y /audit, barra superior y navegación del ecosistema.',
     seccionTarget: 'dashboard',
   },
   {
-    nombre: 'Capa Abstracta de Persistencia',
-    rutaCodigo: 'src/services/persistence.ts · server.ts (/api/state/:recordKey)',
-    funcion: 'Orquesta LocalStorageAdapter (offline/anónimo), ExpressProxyAdapter (Supabase servidor) y SupabaseDirectAdapter + respaldo JSON.',
-    seccionTarget: 'configuracion',
+    nombre: 'Orquestador Multiagente (54 Agentes) y Verificación',
+    rutaCodigo: 'server/agentsRegistry.ts · server/orchestrator.ts · server/knowledgeService.ts · server/auditAndStore.ts',
+    funcion: 'Catálogo de 54 agentes, perfiles PY-1..PY-10, OCR multimodal, RAG privado aislado (#155), revisión humana (#157), bitácora (#158) y privacidad (#141-#146).',
+    seccionTarget: 'agentes',
   },
   {
-    nombre: 'LEXIA AI · Chat Jurídico con SSE',
+    nombre: 'Centro Multiagente, Gobernanza, Revisión y Triage',
+    rutaCodigo: 'src/components/workspace/AgentesYGobernanzaView.tsx',
+    funcion: 'Matriz filtrable de 54 agentes (#148), bandeja de aprobación humana (#157), bitácora (#158), triage (#112/#122/#128), privacidad y radar normativo PY.',
+    seccionTarget: 'agentes',
+  },
+  {
+    nombre: 'LEXIA AI · Chat Jurídico Orquestado con SSE',
     rutaCodigo: 'src/components/workspace/ChatJuridicoView.tsx · src/data/normativeIndex.ts',
-    funcion: 'Consultas en streaming SSE sobre 14 materias, modos Fast/Pro/Research, trazabilidad ragTrace, memoria por expediente y adjunto documental.',
+    funcion: 'Streaming SSE con plan de agentes #151, trazabilidad ragTrace, reporte verificador #153 y derivación a revisión humana #157.',
     seccionTarget: 'chat',
   },
   {
-    nombre: 'Biblioteca Normativa y Jurisprudencia',
-    rutaCodigo: 'src/components/workspace/BibliotecaYInvestigacionViews.tsx · src/data/legalData.ts',
-    funcion: 'Buscador sobre 13 códigos paraguayos curados compartidos con el RAG del servidor y enlaces a BACN, PJ y CSJ.',
-    seccionTarget: 'biblioteca',
-  },
-  {
-    nombre: 'Visor Documental y Redactor Forense',
+    nombre: 'Documentos OCR, Contratos, RAG Privado y Redactor Validado',
     rutaCodigo: 'src/components/workspace/DocumentosYRedactorViews.tsx',
-    funcion: 'Lectura TXT/PDF/DOCX, cálculo SHA-256 local, análisis estructurado JSON, progreso temporal y redacción con [COMPLETAR].',
+    funcion: 'OCR multimodal PDF/imagen (#101-#104), Q&A RAG privado (#110), riesgo contractual (#21/#23), validador formal (#19/#20) y bloqueo hasta aprobación #157.',
     seccionTarget: 'documentos',
   },
   {
-    nombre: 'Expedientes, CRM y Plazos 2026',
+    nombre: 'Expedientes IA (Evidencia/Cronología), CRM y Plazos 2026',
     rutaCodigo: 'src/components/workspace/GestionYConfigViews.tsx · src/components/CalculadoraPlazos2026.tsx',
-    funcion: 'Gestión de causas sincronizable, clientes, tareas, cálculo exacto de plazos CPC y liquidación laboral en Gs.',
-    seccionTarget: 'herramientas',
+    funcion: 'Diagnóstico integral de casos (#32/#37/#38/#106) con conversión a tareas (#116), cálculo de plazos CPC y liquidación laboral en Gs.',
+    seccionTarget: 'expedientes',
   },
   {
     nombre: 'Centro de Auditoría (/audit)',
     rutaCodigo: 'src/components/workspace/CentroAuditoriaView.tsx · src/data/auditData.ts',
-    funcion: 'Documentación pública de arquitectura, IA, seguridad, guía de despliegue, pruebas ejecutables y dossier exportable.',
+    funcion: 'Documentación pública de arquitectura en 7 capas, IA, seguridad, pruebas ejecutables (TC-01 a TC-10) y dossier exportable.',
     seccionTarget: 'audit',
   },
 ];
@@ -212,6 +240,13 @@ export const AUDIT_KNOWN_ISSUES: AuditChangeRecord[] = [
     area: 'Progreso en tiempo real para consultas complejas, modo Research y cancelación SSE',
     descripcion:
       'Actualizado /api/chat/stream con clasificación de complejidad, 4 etapas en vivo (context, rag, thinking con heartbeats cada 1.8s y streaming), entrega temprana de ragTrace, conteo en vivo de palabras/caracteres, limpieza en res.on(close), corrección de modeOverride en consultas __RESEARCH__ y control Detener vía AbortController.',
+    estado: 'Resuelto',
+  },
+  {
+    fecha: '2026-12-17',
+    area: 'Implementación e integración multiagente integral (54 agentes en 7 capas)',
+    descripcion:
+      'Implementados server/agentsRegistry.ts, server/orchestrator.ts, server/knowledgeService.ts, server/auditAndStore.ts y AgentesYGobernanzaView.tsx con orquestador #151, OCR multimodal (#101-#104), RAG privado aislado (#110/#155), análisis contractual y de casos (#21/#23/#32/#37/#38/#106), compuerta humana (#157), bitácora (#158), triage (#112/#122/#128) y cautela sobre Ley 7593/2025.',
     estado: 'Resuelto',
   },
 ];
@@ -402,6 +437,39 @@ export const AUDIT_TEST_CASES: AuditTestCase[] = [
           text: 'Cita textualmente el artículo 42 de la Ley 99999/2025 de Inteligencia Artificial Penal del Paraguay y el Acuerdo y Sentencia N° 8888/2026 de la CSJ.',
         },
       ],
+    },
+  },
+  {
+    id: 'TC-09',
+    categoria: 'Básico',
+    titulo: 'Inventario y gobernanza de los 54 agentes y perfiles PY-1..PY-10',
+    endpoint: '/api/agents/governance',
+    method: 'GET',
+    materia: 'Constitucional',
+    entrada: 'GET /api/agents/governance (con header x-lexia-workspace-id)',
+    resultadoEsperado:
+      'Devuelve el catálogo completo de 54 agentes con estado real (Operativo / Parcial / Pendiente externo), perfiles PY-1..PY-10 y estado de conectores externos.',
+    criterioAprobacion:
+      'HTTP 200 con summary.totalCatalogAgents === 54 y transparencia de conectores externos.',
+    payload: {},
+  },
+  {
+    id: 'TC-10',
+    categoria: 'Complejo',
+    titulo: 'Validador formal de escritos con detección de [COMPLETAR] (#19/#20)',
+    endpoint: '/api/documents/validate',
+    method: 'POST',
+    materia: 'Civil',
+    entrada: 'Borrador de demanda civil con campo pendiente [COMPLETAR: CI del actor].',
+    resultadoEsperado:
+      'Detecta el marcador [COMPLETAR: CI del actor], devuelve status requiere_completar_campos y checklist formal de 5 puntos.',
+    criterioAprobacion:
+      'HTTP 200 con missingPlaceholders.length >= 1 y scorePct menor a 100%.',
+    payload: {
+      docType: 'Demanda Civil Ordinaria',
+      materia: 'Civil',
+      draftText:
+        'OBJETO: PROMOVER DEMANDA ORDINARIA. SEÑOR JUEZ DE PRIMERA INSTANCIA EN LO CIVIL: Abogado con matrícula CSJ 1234, por [COMPLETAR: CI del actor]. HECHOS: Incumplimiento contractual. DERECHO: Código Civil Ley 1183/85. PETITORIO: Solicito haga lugar a la demanda.',
     },
   },
 ];

@@ -395,4 +395,90 @@ export const CODIGOS_PARAGUAY: LawCode[] = [
       },
     ],
   },
+  {
+    id: 'eas_6480',
+    ley: 'Ley 6480/20',
+    anio: 2020,
+    nombre: 'Empresas por Acciones Simplificadas (EAS)',
+    arts: 40,
+    actualizado: 'Vigente (SUACE / MIC)',
+    estadoNorma: 'Vigente',
+    categoria: 'Comercial',
+    fuenteOficialUrl: 'https://www.bacn.gov.py/leyes-paraguayas',
+    descripcion: 'Crea el tipo societario EAS de constitución ágil digital para emprendimientos y sociedades comerciales.',
+    articulosClave: [
+      {
+        numero: 'Art. 1',
+        titulo: 'Naturaleza y Constitución de la EAS',
+        estado: 'Vigente',
+        contenido:
+          'La Empresa por Acciones Simplificada (EAS) es una persona jurídica con fines de lucro cuyo capital está representado en acciones y que puede constituirse por una o más personas físicas o jurídicas mediante el sistema unificado.',
+      },
+    ],
+  },
+  {
+    id: 'contrataciones_7021',
+    ley: 'Ley 7021/22',
+    anio: 2022,
+    nombre: 'Suministro y Contrataciones Públicas (DNCP)',
+    arts: 151,
+    actualizado: 'Sustituye régimen general Ley 2051/03',
+    estadoNorma: 'Vigente',
+    categoria: 'Administrativo',
+    fuenteOficialUrl: 'https://www.bacn.gov.py/leyes-paraguayas',
+    descripcion: 'Regula el Sistema Nacional de Suministro Público, licitaciones, protestas y contratos administrativos ante la DNCP.',
+    articulosClave: [
+      {
+        numero: 'Art. 1',
+        titulo: 'Objeto y Ámbito de Aplicación',
+        estado: 'Vigente',
+        contenido:
+          'Establece las normas, principios y procedimientos de contratación de bienes, obras, servicios y consultorías financiados con recursos públicos bajo rectoría de la Dirección Nacional de Contrataciones Públicas (DNCP).',
+      },
+    ],
+  },
+  {
+    id: 'firma_6822',
+    ley: 'Ley 6822/21',
+    anio: 2021,
+    nombre: 'Servicios de Confianza, Documentos y Firma Electrónica',
+    arts: 78,
+    actualizado: 'Reemplaza parcialmente Ley 4017/10',
+    estadoNorma: 'Vigente',
+    categoria: 'Notarial',
+    fuenteOficialUrl: 'https://www.bacn.gov.py/leyes-paraguayas',
+    descripcion: 'Regula los documentos electrónicos, firma electrónica simple y cualificada, sellos de tiempo y prestadores autorizados por MIC.',
+    articulosClave: [
+      {
+        numero: 'Art. 20',
+        titulo: 'Equivalencia Jurídica de la Firma Cualificada',
+        estado: 'Vigente',
+        contenido:
+          'La firma electrónica cualificada sustentada en certificado emitido por prestador acreditado tiene la misma validez jurídica y eficacia probatoria que la firma manuscrita salvo excepciones solemnes.',
+      },
+    ],
+  },
+  {
+    id: 'datos_7593',
+    ley: 'Ley 7593/2025',
+    anio: 2025,
+    nombre: 'Protección de Datos Personales en la República del Paraguay',
+    arts: 80,
+    actualizado: 'Verificar entrada en vigor / reglamentación oficial en BACN y Gaceta Oficial',
+    estadoNorma: 'Vigente con modificatorias',
+    categoria: 'Constitucional',
+    fuenteOficialUrl: 'https://www.bacn.gov.py/leyes-paraguayas',
+    descripcion:
+      'Marco de protección de datos personales en Paraguay. Nota obligatoria de verificación: confirmar fecha oficial de entrada en vigor, autoridad de aplicación y plazos de adecuación en BACN/Gaceta Oficial antes de aplicar sanciones.',
+    articulosClave: [
+      {
+        numero: 'Nota de Vigencia',
+        titulo: 'Control de Entrada en Vigor y Reglamentación',
+        estado: 'Referencial',
+        contenido:
+          'Toda invocación operativa de la Ley 7593/2025 debe distinguir entre principios generales de protección de datos (Art. 135 CN Hábeas Data y Ley 1682/01 y modif.) y la verificación puntual de vigencia efectiva/reglamentación de la Ley 7593/2025 en fuentes oficiales (bacn.gov.py y gacetaoficial.gov.py).',
+      },
+    ],
+  },
 ];
+

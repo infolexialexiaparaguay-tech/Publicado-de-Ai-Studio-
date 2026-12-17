@@ -16,6 +16,7 @@ export type WorkspaceSectionId =
   | 'expedientes'
   | 'herramientas'
   | 'automatizaciones'
+  | 'agentes'
   | 'modulos'
   | 'configuracion'
   | 'audit';
@@ -32,6 +33,7 @@ export type AppEntryIntent =
   | 'herramientas'
   | 'investigacion'
   | 'automatizaciones'
+  | 'agentes'
   | 'modulos'
   | 'audit';
 
@@ -46,6 +48,18 @@ export interface IntegrationConfig {
     analyzeDocument: string;
     draftDocument: string;
     leadWebhook: string;
+    agentsGovernance: string;
+    documentsIndexed: string;
+    documentsOcrExtract: string;
+    documentsQa: string;
+    documentsValidate: string;
+    contractsAnalyze: string;
+    casesAnalyze: string;
+    intakeTriage: string;
+    humanReview: string;
+    auditTrail: string;
+    normativeUpdates: string;
+    privacyCompliance: string;
   };
   SUPABASE_CLIENT_URL: string;
   SUPABASE_CLIENT_ANON_KEY: string;
@@ -65,6 +79,18 @@ export const INTEGRATION_CONFIG: IntegrationConfig = {
     analyzeDocument: '/api/analyze-document',
     draftDocument: '/api/draft-document',
     leadWebhook: '/api/lead-webhook',
+    agentsGovernance: '/api/agents/governance',
+    documentsIndexed: '/api/documents/indexed',
+    documentsOcrExtract: '/api/documents/ocr-extract',
+    documentsQa: '/api/documents/qa',
+    documentsValidate: '/api/documents/validate',
+    contractsAnalyze: '/api/contracts/analyze',
+    casesAnalyze: '/api/cases/analyze',
+    intakeTriage: '/api/intake/triage',
+    humanReview: '/api/human-review',
+    auditTrail: '/api/audit-trail',
+    normativeUpdates: '/api/normative/updates',
+    privacyCompliance: '/api/privacy/compliance',
   },
   SUPABASE_CLIENT_URL: (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '',
   SUPABASE_CLIENT_ANON_KEY:
@@ -97,6 +123,8 @@ export function mapIntentToWorkspaceSection(intent: AppEntryIntent): WorkspaceSe
       return 'investigacion';
     case 'automatizaciones':
       return 'automatizaciones';
+    case 'agentes':
+      return 'agentes';
     case 'modulos':
       return 'modulos';
     case 'audit':
