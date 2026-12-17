@@ -26,7 +26,10 @@ import {
   buildAuditMarkdownDossier,
   type AuditTestCase,
 } from '../../data/auditData';
-import { SUPABASE_WORKSPACE_SCHEMA_SQL } from '../../services/persistence';
+import {
+  getWorkspaceRequestHeaders,
+  POSTGRES_SELF_HOSTED_SCHEMA_SUMMARY,
+} from '../../services/persistence';
 import { WorkspaceVisualHeader } from './WorkspaceVisualHeader';
 
 interface CentroAuditoriaViewProps {
@@ -118,7 +121,10 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
 
       const res = await fetch(buildApiEndpoint(targetEndpoint), {
         method,
-        headers: method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
+        credentials: 'include',
+        headers: getWorkspaceRequestHeaders(
+          method === 'POST' ? { 'Content-Type': 'application/json' } : undefined
+        ),
         ...(method === 'POST' ? { body: JSON.stringify(tc.payload) } : {}),
       });
       const data = await res.json();
@@ -127,8 +133,12 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
         data.text ||
         data.draftText ||
         data.resumen ||
-        (data.summary ? `Total agentes: ${data.summary.totalCatalogAgents} · Operativos: ${data.summary.operationalCount}` : '') ||
-        (typeof data.scorePct === 'number' ? `Puntaje validación: ${data.scorePct}% · Estado: ${data.status} · Faltantes: ${(data.missingPlaceholders || []).length}` : '') ||
+        (data.summary
+          ? `Total catálogo: ${data.summary.totalCatalogAgents} · Verificados: ${data.summary.verifiedOperationalCount ?? data.summary.operationalCount}`
+          : '') ||
+        (typeof data.scorePct === 'number'
+          ? `Puntaje validación: ${data.scorePct}% · Estado: ${data.status} · Faltantes: ${(data.missingPlaceholders || []).length}`
+          : '') ||
         data.error ||
         data.message ||
         JSON.stringify(data);
@@ -404,19 +414,19 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
             <div className="p-3 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)]">
               <div className="font-semibold text-[var(--text)]">Operativas en Express</div>
               <div className="font-mono-tech text-[11px] text-[var(--text-2)] mt-1">
-                GET /api/health · GET /api/panel · POST /api/chat/stream (SSE) · POST /api/chat · POST /api/analyze-document · POST /api/draft-document · /api/state/:key · POST /api/lead-webhook
+                GET /api/health · GET /api/ready · GET /api/panel · POST /api/auth/* · POST /api/chat/stream (SSE) · POST /api/documents/ocr-extract · /api/state/:key · /api/human-review · /api/audit-trail
               </div>
             </div>
             <div className="p-3 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)]">
-              <div className="font-semibold text-[var(--text)]">Grounding y IA Activos</div>
+              <div className="font-semibold text-[var(--text)]">Grounding, OCR e IA Activos</div>
               <div className="text-[var(--text-2)] mt-0.5">
-                Gemini Server API (<code className="font-mono-tech">@google/genai</code>) + motor RAG léxico activo sobre <code className="font-mono-tech">normativeIndex.ts</code> + rate limiting en <code className="font-mono-tech">/api/*</code>.
+                Proveedor primario local <code className="font-mono-tech">Ollama</code> + adaptador opcional <code className="font-mono-tech">@google/genai</code> + OCR local (<code className="font-mono-tech">pdf-parse</code> v2 + Tesseract) + RAG léxico/coseno sobre <code className="font-mono-tech">normativeIndex.ts</code>.
               </div>
             </div>
             <div className="p-3 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)]">
-              <div className="font-semibold text-[var(--text)]">Conectores Opcionales (al cargar env vars)</div>
+              <div className="font-semibold text-[var(--text)]">Persistencia y Extensiones</div>
               <div className="text-[var(--text-2)] mt-0.5">
-                Supabase (PostgREST + <code className="font-mono-tech">pgvector</code>), Firebase, OpenAI, Firecrawl, MCP y FastAPI (<code className="font-mono-tech">LEXIAPY_FASTAPI_BASE_URL</code>).
+                PostgreSQL autoalojado con RLS (<code className="font-mono-tech">migrations/001..003</code>), <code className="font-mono-tech">pgvector</code> opcional y almacenamiento privado en disco fuera de <code className="font-mono-tech">public/</code>.
               </div>
             </div>
           </div>
@@ -460,9 +470,9 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
             </h2>
           </div>
           <ul className="space-y-2 text-sm text-[var(--text-2)] leading-relaxed">
-            <li>• <strong className="text-[var(--text)]">RAG activo vs. vectorial externo</strong>: el grounding real actual consulta el índice léxico curado en <code className="font-mono-tech">normativeIndex.ts</code> + contexto de expediente/documento. La recuperación semántica con <code className="font-mono-tech">pgvector</code> / Firecrawl / MCP se activa cuando existan credenciales configuradas.</li>
-            <li>• <strong className="text-[var(--text)]">Persistencia híbrida</strong>: funciona en modo <code className="font-mono-tech">localStorage-fallback</code> con respaldo/restauración JSON inmediata y sincroniza automáticamente con Supabase en cuanto se definan <code className="font-mono-tech">SUPABASE_URL</code> y <code className="font-mono-tech">SUPABASE_ANON_KEY</code>.</li>
-            <li>• <strong className="text-[var(--text)]">Streaming SSE con fallback y cancelación</strong>: el chat transmite en tiempo real vía <code className="font-mono-tech">/api/chat/stream</code> con heartbeats de razonamiento en consultas complejas, cancelación por <code className="font-mono-tech">AbortController</code> y degradación automática a <code className="font-mono-tech">/api/chat</code> si un proxy intermedio bloquea SSE.</li>
+            <li>• <strong className="text-[var(--text)]">RAG híbrido local y vectorial</strong>: combina recuperación léxica sobre <code className="font-mono-tech">normativeIndex.ts</code>, fuentes oficiales importadas en PostgreSQL y similitud coseno/pgvector sobre fragmentos privados aislados por <code className="font-mono-tech">tenant_id</code>.</li>
+            <li>• <strong className="text-[var(--text)]">Persistencia PostgreSQL + RLS</strong>: las tablas multi-tenant (<code className="font-mono-tech">tenants</code>, <code className="font-mono-tech">users</code>, <code className="font-mono-tech">sessions</code>, <code className="font-mono-tech">workspace_state</code>, <code className="font-mono-tech">private_documents</code>, <code className="font-mono-tech">audit_trail</code>) aplican Row Level Security vía <code className="font-mono-tech">app.current_tenant_id</code>.</li>
+            <li>• <strong className="text-[var(--text)]">Streaming SSE con fallback y cancelación</strong>: el chat transmite en tiempo real vía <code className="font-mono-tech">/api/chat/stream</code> con heartbeats en consultas complejas, cancelación por <code className="font-mono-tech">AbortController</code> y degradación automática a <code className="font-mono-tech">/api/chat</code>.</li>
             <li>• <strong className="text-[var(--text)]">Naturaleza asistencial</strong>: no emite dictámenes vinculantes ni reemplaza firma profesional o verificación ante <code className="font-mono-tech">bacn.gov.py</code>, <code className="font-mono-tech">pj.gov.py</code> y <code className="font-mono-tech">csj.gov.py</code>.</li>
           </ul>
         </section>
@@ -478,16 +488,16 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
             </h2>
           </div>
           <ul className="space-y-2 text-sm text-[var(--text-2)] leading-relaxed">
-            <li>• <strong className="text-[var(--text)]">Aislamiento de secretos y rate limit</strong>: <code className="font-mono-tech">GEMINI_API_KEY</code> permanece en <code className="font-mono-tech">/server.ts</code>; los endpoints de IA limitan a 25 req/min por IP (<code className="font-mono-tech">trust proxy</code> activo).</li>
-            <li>• <strong className="text-[var(--text)]">Controles SSRF y CORS</strong>: bloqueo de hosts privados/metadata en conectores externos, <code className="font-mono-tech">ALLOWED_ORIGIN</code> configurable para dominios propios (p. ej. <code className="font-mono-tech">www.lexiapy.com</code>) y huella SHA-256 local.</li>
-            <li>• <strong className="text-[var(--text)]">Despliegue autónomo sin auth-bridge</strong>: el proyecto incluye <code className="font-mono-tech">Dockerfile</code> y <code className="font-mono-tech">GET /api/health</code> para Cloud Run propio sin redirección 302 de AI Studio.</li>
+            <li>• <strong className="text-[var(--text)]">Autenticación y CSRF</strong>: cookies <code className="font-mono-tech">HttpOnly</code> + hash <code className="font-mono-tech">scrypt</code> + validación estricta <code className="font-mono-tech">x-lexia-csrf</code>; las cabeceras suplantables de workspace son rechazadas.</li>
+            <li>• <strong className="text-[var(--text)]">Aislamiento y confidencialidad IA</strong>: modo local gratuito vía <code className="font-mono-tech">Ollama</code> (<code className="font-mono-tech">AI_DISABLE_EXTERNAL=true</code>) sin salida de documentos a terceros, y rate limit por IP.</li>
+            <li>• <strong className="text-[var(--text)]">Despliegue autónomo</strong>: el proyecto incluye <code className="font-mono-tech">Dockerfile</code>, <code className="font-mono-tech">GET /api/health</code> y <code className="font-mono-tech">GET /api/ready</code> para servidor propio, Docker o Cloud Run.</li>
           </ul>
           <details className="pt-2">
             <summary className="text-xs font-semibold cursor-pointer text-[var(--text)]">
-              Ver esquema SQL opcional para Supabase (lexia_workspace_state)
+              Ver resumen del esquema PostgreSQL Multi-Tenant con RLS (migrations/001..003)
             </summary>
             <pre className="mt-2 p-3.5 rounded-2xl bg-[#05070F] text-[#CBD5E1] text-[11px] font-mono-tech whitespace-pre-wrap overflow-x-auto border border-white/10">
-              {SUPABASE_WORKSPACE_SCHEMA_SQL}
+              {POSTGRES_SELF_HOSTED_SCHEMA_SUMMARY}
             </pre>
           </details>
         </section>
@@ -507,7 +517,7 @@ export const CentroAuditoriaView: React.FC<CentroAuditoriaViewProps> = ({
               </h2>
             </div>
             <p className="text-xs sm:text-sm text-[var(--text-2)] mt-1">
-              Batería oficial de evaluación para revisores humanos e IAs externas (básico, complejo, ambiguo, caso PY, fuera de dominio, entrada malformada, información insuficiente y trampa de alucinación).
+              Batería oficial de evaluación para revisores humanos e IAs externas. Nota: las pruebas sobre endpoints protegidos requieren sesión iniciada (cookie HttpOnly + CSRF).
             </p>
           </div>
           <button

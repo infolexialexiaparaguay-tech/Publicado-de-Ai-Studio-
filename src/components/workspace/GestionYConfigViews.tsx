@@ -31,7 +31,9 @@ import { WorkspaceVisualHeader } from './WorkspaceVisualHeader';
 import {
   getWorkspaceRequestHeaders,
   getWorkspaceScope,
+  isSessionAuthenticated,
   persistenceService,
+  type PersistenceRecordKey,
 } from '../../services/persistence';
 import type {
   AutomationRule,
@@ -74,6 +76,7 @@ interface ExpedientesViewProps {
   onAddTasksBatch?: (newTasks: StudyTask[]) => void;
   onOpenCaseInChat: (exp: CaseRecord) => void;
   onOpenCaseInRedactor: (exp: CaseRecord) => void;
+  onLoadDemoFixtures?: () => void;
   onBackToHome?: () => void;
 }
 
@@ -87,6 +90,7 @@ export const ExpedientesView: React.FC<ExpedientesViewProps> = ({
   onAddTasksBatch,
   onOpenCaseInChat,
   onOpenCaseInRedactor,
+  onLoadDemoFixtures,
   onBackToHome,
 }) => {
   const [subTab, setSubTab] = useState<'expedientes' | 'clientes' | 'estudio'>('expedientes');
@@ -183,6 +187,7 @@ export const ExpedientesView: React.FC<ExpedientesViewProps> = ({
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.casesAnalyze), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ expediente: exp }),
       });
@@ -320,8 +325,19 @@ export const ExpedientesView: React.FC<ExpedientesViewProps> = ({
 
           <div className="space-y-3.5">
             {expedientes.length === 0 ? (
-              <div className="lex-card rounded-[24px] p-8 text-center text-sm text-[var(--text-2)]">
-                Aún no hay expedientes cargados. Registra una causa desde el formulario lateral para vincularla con LEXIA AI.
+              <div className="lex-card rounded-[24px] p-8 text-center text-sm text-[var(--text-2)] space-y-3">
+                <p>
+                  Aún no hay expedientes cargados. Registra una causa desde el formulario lateral para vincularla con LEXIA AI.
+                </p>
+                {onLoadDemoFixtures && (
+                  <button
+                    type="button"
+                    onClick={onLoadDemoFixtures}
+                    className="px-4 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-semibold text-[var(--text)] hover:border-[#2F5FFF] dark:hover:border-[#D6B25E] cursor-pointer transition"
+                  >
+                    Cargar ejemplos demostrativos
+                  </button>
+                )}
               </div>
             ) : (
               expedientes.map((exp) => (
@@ -1030,7 +1046,7 @@ export const AutomatizacionesView: React.FC<AutomatizacionesViewProps> = ({
                       : 'text-[var(--text-3)]'
                   }
                 >
-                  {rule.activa ? 'Activa en este navegador' : 'Pausada'}
+                  {rule.activa ? 'Activa en este estudio' : 'Pausada'}
                 </span>
               </div>
             </div>
@@ -1175,9 +1191,18 @@ interface ConfiguracionViewProps {
   currentUser: UserSession | null;
   onOpenAuthModal: () => void;
   onLogout: () => void;
+  workspaceRecords?: Partial<Record<PersistenceRecordKey, unknown>>;
   onNavigateSection?: (section: WorkspaceSectionId) => void;
   onBackToHome?: () => void;
 }
+
+const INTEGRATION_LABELS: Record<string, string> = {
+  postgresql: 'PostgreSQL Multi-Tenant + RLS',
+  ollamaLocalAi: 'Ollama IA Local (Gratuita)',
+  geminiOptionalApi: 'Gemini API Opcional',
+  ocrLocalTesseract: 'OCR Local (Tesseract + pdf-parse)',
+  ragNormativoHibrido: 'RAG Normativo Híbrido',
+};
 
 export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
   theme,
@@ -1185,6 +1210,7 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
   currentUser,
   onOpenAuthModal,
   onLogout,
+  workspaceRecords,
   onNavigateSection,
   onBackToHome,
 }) => {
@@ -1194,9 +1220,18 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
   const [panelError, setPanelError] = useState<string | null>(null);
 
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [tenantRole, setTenantRole] = useState<string | null>(null);
+  const [members, setMembers] = useState<Array<{ email: string; fullName: string; role: string }>>([]);
+  const [memberForm, setMemberForm] = useState({
+    email: '',
+    fullName: '',
+    password: '',
+    role: 'abogado' as 'admin' | 'abogado' | 'asistente' | 'lectura',
+  });
+  const [memberNotice, setMemberNotice] = useState<string | null>(null);
 
   const handleExportBackup = () => {
-    const snapshot = persistenceService.exportWorkspaceSnapshot();
+    const snapshot = persistenceService.exportWorkspaceSnapshot(workspaceRecords || {});
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1213,11 +1248,11 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      const ok = persistenceService.importWorkspaceSnapshot(parsed);
+      const ok = await persistenceService.importWorkspaceSnapshot(parsed);
       setBackupNotice(
         ok
-          ? 'Respaldo restaurado correctamente. Recargando estado...'
-          : 'El archivo no coincide con el formato de respaldo LexIAParaguay.'
+          ? 'Respaldo restaurado en el servidor. Recargando estado...'
+          : 'Inicia sesión autenticada o verifica que el archivo coincida con el respaldo LexIAParaguay.'
       );
       if (ok) {
         setTimeout(() => window.location.reload(), 700);
@@ -1233,7 +1268,9 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
     setLoadingPanel(true);
     setPanelError(null);
     try {
-      const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.panel));
+      const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.panel), {
+        credentials: 'include',
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as PanelStatusResponse;
       setPanelData(json);
@@ -1248,16 +1285,65 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
     }
   };
 
+  const loadTenantTeam = async () => {
+    if (!isSessionAuthenticated()) {
+      setTenantRole(null);
+      setMembers([]);
+      return;
+    }
+    try {
+      const [meRes, memRes] = await Promise.all([
+        fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.tenantsMe), { credentials: 'include' }),
+        fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.tenantsMembers), {
+          credentials: 'include',
+        }),
+      ]);
+      if (meRes.ok) {
+        const me = (await meRes.json()) as { role?: string };
+        setTenantRole(me.role || null);
+      }
+      if (memRes.ok) {
+        const memJson = (await memRes.json()) as {
+          members?: Array<{ email: string; fullName: string; role: string }>;
+        };
+        setMembers(Array.isArray(memJson.members) ? memJson.members : []);
+      }
+    } catch {
+      // Mantiene estado actual
+    }
+  };
+
+  const handleAddMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMemberNotice(null);
+    try {
+      const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.tenantsMembers), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(memberForm),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      setMemberForm({ email: '', fullName: '', password: '', role: 'abogado' });
+      setMemberNotice('Miembro agregado al estudio jurídico.');
+      await loadTenantTeam();
+    } catch (err) {
+      setMemberNotice(err instanceof Error ? err.message : 'No se pudo agregar al miembro.');
+    }
+  };
+
   useEffect(() => {
     void loadPanelStatus();
-  }, []);
+    void loadTenantTeam();
+  }, [currentUser]);
 
   return (
     <div className="space-y-6">
       <WorkspaceVisualHeader
         eyebrow="Módulo 15 · Seguridad, Sesión e Infraestructura"
         title="Administración, Seguridad e Integraciones Reales"
-        description="Gobierno de sesión local, diagnóstico en vivo del backend Node.js/Express, stack modular y controles institucionales de confidencialidad."
+        description="Gobierno de sesión autenticada multi-tenant, diagnóstico en vivo del backend Node.js/Express, stack modular y controles institucionales de confidencialidad."
         image={ARCHITECTURAL_MEDIA.arquitecturaTech}
         imageAlt="Arquitectura e infraestructura de seguridad LexIAParaguay"
         onBackToHome={onBackToHome}
@@ -1273,7 +1359,7 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
                 Perfil, Apariencia y PWA
               </p>
               <h2 className="font-serif-display text-2xl font-semibold text-[var(--text)]">
-                Sesión de Espacio de Trabajo
+                Sesión del Estudio Jurídico
               </h2>
             </div>
           </div>
@@ -1293,33 +1379,110 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
                     onClick={onOpenAuthModal}
                     className="px-4 py-2 min-h-[40px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] font-semibold cursor-pointer hover:opacity-90 transition"
                   >
-                    Editar perfil local
+                    Cuenta del estudio
                   </button>
                   <button
                     type="button"
                     onClick={onLogout}
                     className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-2)] hover:text-red-500 cursor-pointer transition"
                   >
-                    Cerrar sesión local
+                    Cerrar sesión
                   </button>
                 </div>
               </>
             ) : (
               <div className="space-y-2.5">
                 <p className="text-[var(--text-2)] leading-relaxed">
-                  No hay un perfil profesional activo guardado en este navegador. Puedes operar de
-                  forma directa o configurar tu perfil local para tus escritos.
+                  No hay una sesión autenticada activa. Inicia sesión o crea una cuenta de estudio para operar con persistencia multi-tenant y consultas protegidas.
                 </p>
                 <button
                   type="button"
                   onClick={onOpenAuthModal}
                   className="px-4 py-2 min-h-[40px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] font-semibold cursor-pointer hover:opacity-90 transition"
                 >
-                  Configurar perfil local →
+                  Iniciar Sesión / Crear Estudio →
                 </button>
               </div>
             )}
           </div>
+
+          {currentUser && (
+            <div className="p-4 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] text-xs space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[var(--text)]">
+                  Equipo del Estudio ({members.length})
+                </span>
+                <span className="font-mono-tech text-[10.5px] lex-gold-text">
+                  Rol activo: {tenantRole || 'abogado'}
+                </span>
+              </div>
+              {members.length > 0 && (
+                <div className="space-y-1 max-h-28 overflow-y-auto">
+                  {members.map((m) => (
+                    <div key={m.email} className="flex items-center justify-between text-[11px]">
+                      <span className="text-[var(--text)] truncate">{m.fullName} ({m.email})</span>
+                      <span className="font-mono-tech text-[var(--text-3)] shrink-0 ml-2">{m.role}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(tenantRole === 'owner' || tenantRole === 'admin') && (
+                <form onSubmit={handleAddMember} className="space-y-2 pt-2 border-t border-[var(--border)]">
+                  <div className="font-medium text-[var(--text)]">Agregar integrante al estudio</div>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    <input
+                      required
+                      value={memberForm.fullName}
+                      onChange={(e) => setMemberForm({ ...memberForm, fullName: e.target.value })}
+                      placeholder="Nombre completo *"
+                      className="h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text)] outline-none"
+                    />
+                    <input
+                      required
+                      type="email"
+                      value={memberForm.email}
+                      onChange={(e) => setMemberForm({ ...memberForm, email: e.target.value })}
+                      placeholder="correo@estudio.com.py *"
+                      className="h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text)] outline-none"
+                    />
+                  </div>
+                  <div className="grid sm:grid-cols-[1fr_auto_auto] gap-2">
+                    <input
+                      required
+                      type="password"
+                      minLength={8}
+                      value={memberForm.password}
+                      onChange={(e) => setMemberForm({ ...memberForm, password: e.target.value })}
+                      placeholder="Contraseña inicial (mín. 8)"
+                      className="h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text)] outline-none"
+                    />
+                    <select
+                      value={memberForm.role}
+                      onChange={(e) =>
+                        setMemberForm({
+                          ...memberForm,
+                          role: e.target.value as typeof memberForm.role,
+                        })
+                      }
+                      className="h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text)] outline-none"
+                    >
+                      <option value="abogado">Abogado</option>
+                      <option value="asistente">Asistente</option>
+                      <option value="admin">Admin</option>
+                      <option value="lectura">Lectura</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="h-9 px-3 rounded-lg bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold cursor-pointer"
+                    >
+                      Agregar
+                    </button>
+                  </div>
+                  {memberNotice && <p className="text-[11px] text-[var(--text-2)]">{memberNotice}</p>}
+                </form>
+              )}
+            </div>
+          )}
 
           <div className="pt-3 border-t border-[var(--border)] space-y-2.5">
             <div className="text-xs font-mono-tech text-[var(--text-3)]">
@@ -1415,7 +1578,7 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
                 <span className="font-medium text-[var(--text)]">
                   Persistencia activa:{' '}
                   <span className="font-mono-tech font-semibold lex-gold-text">
-                    {panelData.persistenceMode || 'localStorage-fallback'}
+                    {panelData.persistenceMode || 'no-configurada'}
                   </span>
                 </span>
                 <span className="font-mono-tech text-[11px] text-[var(--text-3)]">
@@ -1424,6 +1587,29 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
                 </span>
               </div>
 
+              {panelData.productionReadiness && (
+                <div
+                  className={`p-3 rounded-xl border text-xs ${
+                    panelData.productionReadiness.readyForPublicSaas
+                      ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300/60 text-emerald-900 dark:text-emerald-200'
+                      : 'bg-amber-50 dark:bg-amber-950/30 border-amber-300/60 text-amber-900 dark:text-amber-100'
+                  }`}
+                >
+                  {panelData.productionReadiness.summary}
+                </div>
+              )}
+
+              {panelData.aiProviders?.activeStatus && (
+                <div className="p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] text-xs space-y-1">
+                  <div className="font-semibold text-[var(--text)]">
+                    Proveedor IA activo: {panelData.aiProviders.activeProvider} ({panelData.aiProviders.activeStatus.configuredModel})
+                  </div>
+                  <div className="text-[11px] text-[var(--text-2)]">
+                    {panelData.aiProviders.activeStatus.detail}
+                  </div>
+                </div>
+              )}
+
               <div className="grid sm:grid-cols-2 gap-2.5">
                 {Object.entries(panelData.integrations).map(([key, info]) => (
                   <div
@@ -1431,25 +1617,17 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
                     className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] text-xs space-y-1"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold capitalize text-[var(--text)]">{key}</span>
+                      <span className="font-semibold text-[var(--text)]">
+                        {INTEGRATION_LABELS[key] || key}
+                      </span>
                       {info.configured ? (
                         <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
                           <CheckCircle2 className="w-3 h-3" />
-                          {info.status === 'operativo'
-                            ? 'Operativo'
-                            : info.status === 'corpus_local_activo'
-                              ? 'Local activo'
-                              : info.status === 'pgvector_y_local'
-                                ? 'pgvector + local'
-                                : 'Configurado'}
-                        </span>
-                      ) : info.status === 'opcional_no_utilizado' ? (
-                        <span className="text-[11px] text-[var(--text-3)] font-medium">
-                          Opcional (no requerido)
+                          {info.status}
                         </span>
                       ) : (
                         <span className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
-                          Pendiente de credenciales
+                          {info.status}
                         </span>
                       )}
                     </div>
@@ -1463,8 +1641,7 @@ export const ConfiguracionView: React.FC<ConfiguracionViewProps> = ({
           )}
 
           <p className="text-[11px] text-[var(--text-3)] leading-relaxed">
-            Por seguridad, ninguna clave privada ni secreto del servidor se expone al navegador.
-            VITE_API_URL y LEXIAPY_FASTAPI_BASE_URL son opcionales y permanecen vacías por defecto.
+            Por seguridad, ninguna clave privada ni token de sesión se almacena en localStorage ni se expone al navegador.
           </p>
         </div>
       </div>

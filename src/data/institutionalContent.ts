@@ -678,16 +678,16 @@ export const TECH_STACK_LAYERS = [
     layer: 'Capa de Datos y Recuperación',
     items: [
       {
-        name: 'Supabase y PostgreSQL',
-        role: 'Base de datos relacional transaccional con soporte nativo para políticas Row Level Security.',
+        name: 'PostgreSQL Multi-Tenant + RLS',
+        role: 'Base de datos relacional autogestionada con políticas Row Level Security por tenant_id.',
       },
       {
-        name: 'pgvector y Motor RAG',
-        role: 'Indexación vectorial de artículos, leyes y documentos para recuperación semántica de alta precisión.',
+        name: 'pgvector y Motor RAG Híbrido',
+        role: 'Indexación vectorial opcional y recuperación léxica sobre normativa paraguaya y chunks privados.',
       },
       {
-        name: 'Storage Privado',
-        role: 'Almacenamiento estructurado de expedientes, contratos y resoluciones digitalizadas.',
+        name: 'Storage Privado en Servidor',
+        role: 'Almacenamiento estructurado fuera de /public con verificación SHA-256 y descarga autenticada.',
       },
     ],
   },
@@ -695,16 +695,16 @@ export const TECH_STACK_LAYERS = [
     layer: 'Capa de Inteligencia y Procesamiento',
     items: [
       {
-        name: 'AI Gateway Multimodelo',
-        role: 'Capa de abstracción desacoplada para enrutar tareas según complejidad y latencia.',
+        name: 'AI Gateway Desacoplado',
+        role: 'Abstracción única de proveedores con control de concurrencia, timeouts y modo 100% offline.',
       },
       {
-        name: 'OpenAI y Gemini',
-        role: 'Modelos lingüísticos avanzados operando sobre contexto jurídico restringido y verificable.',
+        name: 'Ollama IA Local + Gemini Opcional',
+        role: 'Inferencia local gratuita prioritaria con Ollama y soporte opcional de Gemini sin exponer claves.',
       },
       {
-        name: 'Procesamiento Documental',
-        role: 'Extracción de texto, OCR y segmentación estructurada de fojas y contratos.',
+        name: 'Procesamiento Documental Local',
+        role: 'Extracción nativa con pdf-parse v2 y OCR Tesseract en castellano sobre documentos jurídicos.',
       },
     ],
   },
@@ -712,12 +712,12 @@ export const TECH_STACK_LAYERS = [
     layer: 'Ciclo de Despliegue e Interoperabilidad',
     items: [
       {
-        name: 'GitHub',
-        role: 'Control de versiones, trazabilidad de cambios y despliegue modular continuo.',
+        name: 'Docker y Migraciones SQL',
+        role: 'Despliegue autónomo reproducible con migraciones versionadas (up/down) y scripts de respaldo.',
       },
       {
         name: 'Integraciones mediante API',
-        role: 'Arquitectura abierta para conectar nuevos módulos, sistemas de estudios e instituciones sin reconstruir el núcleo.',
+        role: 'Arquitectura abierta con autenticación por cookies HttpOnly, CSRF y roles por estudio jurídico.',
       },
     ],
   },

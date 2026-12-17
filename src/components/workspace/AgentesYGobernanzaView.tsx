@@ -20,7 +20,11 @@ import {
 } from 'lucide-react';
 import { buildApiEndpoint, INTEGRATION_CONFIG, type WorkspaceSectionId } from '../../config/integration';
 import { ARCHITECTURAL_MEDIA } from '../../data/institutionalContent';
-import { getWorkspaceRequestHeaders, getWorkspaceScope } from '../../services/persistence';
+import {
+  getWorkspaceRequestHeaders,
+  getWorkspaceScope,
+  isSessionAuthenticated,
+} from '../../services/persistence';
 import type { UserSession } from '../AccesoUsuarioModal';
 import { WorkspaceVisualHeader } from './WorkspaceVisualHeader';
 import type { ClientRecord, StudyTask } from './workspaceTypes';
@@ -41,6 +45,16 @@ interface AgentCatalogItem {
   requiresHumanApproval: boolean;
   externalDependency?: string;
   description: string;
+  expectedInput?: string;
+  expectedOutput?: string;
+  sharedService?: string;
+  requiresAiDaemon?: boolean;
+  verificationState?:
+    | 'operativo_verificado'
+    | 'parcial'
+    | 'en_pruebas'
+    | 'bloqueado_por_dependencia'
+    | 'no_requerido';
 }
 
 interface ParaguayProfileItem {
@@ -54,17 +68,29 @@ interface ParaguayProfileItem {
 
 interface GovernanceResponse {
   platform: string;
-  workspaceId: string;
   summary: {
     totalCatalogAgents: number;
-    operationalCount: number;
+    verifiedOperationalCount: number;
     partialCount: number;
+    testingCount: number;
+    blockedByDependencyCount: number;
+    notRequiredCount: number;
+    operationalCount: number;
     externalPendingCount: number;
+    certificationNotice?: string;
   };
   paraguayProfiles: ParaguayProfileItem[];
   agents: AgentCatalogItem[];
-  aiConfigured: boolean;
-  externalConnectors: Record<string, boolean>;
+  aiProvider?: {
+    activeProvider: string;
+    activeStatus: {
+      status: string;
+      provider: string;
+      configuredModel: string;
+      detail: string;
+    };
+  };
+  databasePersistent?: boolean;
 }
 
 interface HumanReviewItem {
@@ -149,6 +175,15 @@ interface NormativeUpdatesResponse {
     detalle: string;
     url: string;
   }>;
+  importedSources?: Array<{
+    id: string;
+    sourceName: string;
+    url: string;
+    docType: string;
+    summary: string;
+    sha256: string;
+    consultedAt: string;
+  }>;
 }
 
 interface AgentesYGobernanzaViewProps {
@@ -222,11 +257,23 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
   });
   const [incidentNotice, setIncidentNotice] = useState<string | null>(null);
 
+  const [normImportForm, setNormImportForm] = useState({
+    sourceName: 'BACN – Leyes Paraguayas',
+    url: 'https://www.bacn.gov.py/leyes-paraguayas',
+    ley: '',
+    numero: '',
+    titulo: '',
+    contenido: '',
+  });
+  const [normImportNotice, setNormImportNotice] = useState<string | null>(null);
+  const [normImporting, setNormImporting] = useState(false);
+
   const loadGovernance = useCallback(async () => {
     setLoadingGov(true);
     setGovError(null);
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.agentsGovernance), {
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders(),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -242,17 +289,23 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
   }, []);
 
   const loadReviewAndAudit = useCallback(async () => {
+    if (!isSessionAuthenticated()) {
+      setReviews([]);
+      setAuditEntries([]);
+      return;
+    }
     setLoadingReviewAudit(true);
     try {
       const [revRes, audRes] = await Promise.all([
         fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.humanReview), {
+          credentials: 'include',
           headers: getWorkspaceRequestHeaders(),
         }),
         fetch(
           buildApiEndpoint(
             `${INTEGRATION_CONFIG.ENDPOINTS.auditTrail}?category=${encodeURIComponent(auditCategoryFilter)}`
           ),
-          { headers: getWorkspaceRequestHeaders() }
+          { credentials: 'include', headers: getWorkspaceRequestHeaders() }
         ),
       ]);
       if (revRes.ok) {
@@ -271,16 +324,22 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
   const loadPrivacyAndUpdates = useCallback(async () => {
     setLoadingPrivacy(true);
     try {
-      const [privRes, updRes] = await Promise.all([
-        fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.privacyCompliance), {
-          headers: getWorkspaceRequestHeaders(),
-        }),
-        fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.normativeUpdates), {
-          headers: getWorkspaceRequestHeaders(),
-        }),
-      ]);
-      if (privRes.ok) {
+      const updPromise = fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.normativeUpdates), {
+        credentials: 'include',
+        headers: getWorkspaceRequestHeaders(),
+      });
+      const privPromise = isSessionAuthenticated()
+        ? fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.privacyCompliance), {
+            credentials: 'include',
+            headers: getWorkspaceRequestHeaders(),
+          })
+        : Promise.resolve(null);
+
+      const [privRes, updRes] = await Promise.all([privPromise, updPromise]);
+      if (privRes && privRes.ok) {
         setPrivacyData((await privRes.json()) as PrivacyOverviewResponse);
+      } else {
+        setPrivacyData(null);
       }
       if (updRes.ok) {
         setUpdatesData((await updRes.json()) as NormativeUpdatesResponse);
@@ -370,6 +429,7 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
         buildApiEndpoint(`${INTEGRATION_CONFIG.ENDPOINTS.humanReview}/${encodeURIComponent(itemId)}/decision`),
         {
           method: 'POST',
+          credentials: 'include',
           headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             status,
@@ -415,6 +475,7 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.intakeTriage), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           clientName: intakeForm.clientName.trim() || 'Solicitante',
@@ -469,6 +530,7 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.privacyCompliance), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           action: 'generate_policy',
@@ -495,6 +557,7 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.privacyCompliance), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           action: 'report_incident',
@@ -516,6 +579,40 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
       setIncidentNotice(
         err instanceof Error ? err.message : 'No se pudo registrar el incidente.'
       );
+    }
+  };
+
+  const handleImportNormative = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!normImportForm.ley.trim() || !normImportForm.contenido.trim()) return;
+    setNormImporting(true);
+    setNormImportNotice(null);
+    try {
+      const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.normativeImport), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          sourceName: normImportForm.sourceName,
+          url: normImportForm.url,
+          docType: 'Ley / Disposición Oficial',
+          ley: normImportForm.ley,
+          numero: normImportForm.numero || 'General',
+          titulo: normImportForm.titulo || normImportForm.ley,
+          contenido: normImportForm.contenido,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      setNormImportNotice('Fuente oficial importada con SHA-256 al corpus normativo.');
+      setNormImportForm((prev) => ({ ...prev, ley: '', numero: '', titulo: '', contenido: '' }));
+      await loadPrivacyAndUpdates();
+    } catch (err) {
+      setNormImportNotice(
+        err instanceof Error ? err.message : 'No se pudo importar la fuente normativa.'
+      );
+    } finally {
+      setNormImporting(false);
     }
   };
 
@@ -599,6 +696,18 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
 
           {govData && (
             <>
+              {govData.summary.certificationNotice && (
+                <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] text-xs text-[var(--text-2)] leading-relaxed">
+                  <strong className="text-[var(--text)]">Transparencia de verificación: </strong>
+                  {govData.summary.certificationNotice}
+                  {govData.aiProvider?.activeStatus?.detail && (
+                    <span className="block mt-1 font-mono-tech text-[11px] text-[var(--text-3)]">
+                      Proveedor IA activo ({govData.aiProvider.activeProvider}): {govData.aiProvider.activeStatus.detail}
+                    </span>
+                  )}
+                </div>
+              )}
+
               {/* KPIs de estado real sin inflar capacidades */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                 <div className="lex-card rounded-[22px] p-4 space-y-1">
@@ -606,28 +715,28 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
                   <div className="font-mono-tech tabular-nums text-2xl font-bold text-[var(--text)]">
                     {govData.summary.totalCatalogAgents}
                   </div>
-                  <div className="text-[11px] text-[var(--text-2)]">Agentes especificados</div>
+                  <div className="text-[11px] text-[var(--text-2)]">Roles especificados</div>
                 </div>
                 <div className="lex-card rounded-[22px] p-4 space-y-1">
-                  <div className="text-xs text-[var(--text-3)]">Operativos reales</div>
+                  <div className="text-xs text-[var(--text-3)]">Operativos verificados</div>
                   <div className="font-mono-tech tabular-nums text-2xl font-bold text-emerald-700 dark:text-emerald-400">
-                    {govData.summary.operationalCount}
+                    {govData.summary.verifiedOperationalCount}
                   </div>
-                  <div className="text-[11px] text-[var(--text-2)]">Endpoints y controles activos</div>
+                  <div className="text-[11px] text-[var(--text-2)]">Servicios y reglas activos</div>
                 </div>
                 <div className="lex-card rounded-[22px] p-4 space-y-1">
-                  <div className="text-xs text-[var(--text-3)]">Parcialmente operativos</div>
+                  <div className="text-xs text-[var(--text-3)]">Parciales / En pruebas</div>
                   <div className="font-mono-tech tabular-nums text-2xl font-bold text-amber-700 dark:text-amber-300">
-                    {govData.summary.partialCount}
+                    {govData.summary.partialCount + govData.summary.testingCount}
                   </div>
                   <div className="text-[11px] text-[var(--text-2)]">Con respaldo local o manual</div>
                 </div>
                 <div className="lex-card rounded-[22px] p-4 space-y-1">
-                  <div className="text-xs text-[var(--text-3)]">Pendiente conector externo</div>
+                  <div className="text-xs text-[var(--text-3)]">Bloqueados por dependencia</div>
                   <div className="font-mono-tech tabular-nums text-2xl font-bold text-[var(--text-2)]">
-                    {govData.summary.externalPendingCount}
+                    {govData.summary.blockedByDependencyCount}
                   </div>
-                  <div className="text-[11px] text-[var(--text-2)]">Requiere Firecrawl / MCP / PJ / DGRP</div>
+                  <div className="text-[11px] text-[var(--text-2)]">Requiere proveedor IA activo o conector oficial externo</div>
                 </div>
               </div>
 
@@ -750,6 +859,11 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
                               <p className="text-[11.5px] text-[var(--text-2)] mt-1 leading-relaxed">
                                 {agent.description}
                               </p>
+                              {agent.sharedService && (
+                                <div className="text-[10.5px] font-mono-tech text-[var(--text-3)] mt-1">
+                                  Servicio: {agent.sharedService}
+                                </div>
+                              )}
                               {agent.externalDependency && (
                                 <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
                                   Dependencia externa: {agent.externalDependency}
@@ -770,22 +884,27 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
                             <td className="py-3 px-4 align-top whitespace-nowrap">
                               <span
                                 className={`inline-flex items-center gap-1.5 font-medium ${
-                                  agent.status === 'Operativo'
+                                  agent.verificationState === 'operativo_verificado'
                                     ? 'text-emerald-700 dark:text-emerald-400'
-                                    : agent.status === 'Parcialmente operativo'
+                                    : agent.verificationState === 'parcial' || agent.verificationState === 'en_pruebas'
                                       ? 'text-amber-700 dark:text-amber-300'
                                       : 'text-[var(--text-3)]'
                                 }`}
                               >
-                                {agent.status === 'Operativo' ? (
+                                {agent.verificationState === 'operativo_verificado' ? (
                                   <CheckCircle2 className="w-3.5 h-3.5" />
-                                ) : agent.status === 'Parcialmente operativo' ? (
+                                ) : agent.verificationState === 'parcial' || agent.verificationState === 'en_pruebas' ? (
                                   <Clock className="w-3.5 h-3.5" />
                                 ) : (
                                   <AlertTriangle className="w-3.5 h-3.5" />
                                 )}
                                 <span>{agent.status}</span>
                               </span>
+                              {agent.verificationState && (
+                                <div className="font-mono-tech text-[10px] text-[var(--text-3)] mt-0.5">
+                                  {agent.verificationState}
+                                </div>
+                              )}
                             </td>
                             <td className="py-3 px-4 align-top min-w-[180px]">
                               <div className="font-mono-tech text-[11px] text-[var(--text)]">
@@ -1432,6 +1551,79 @@ export const AgentesYGobernanzaView: React.FC<AgentesYGobernanzaViewProps> = ({
                     ))}
                   </div>
                 </div>
+
+                {updatesData.importedSources && updatesData.importedSources.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-[var(--border)]">
+                    <div className="font-semibold text-[var(--text)]">
+                      Fuentes Oficiales Importadas al Corpus ({updatesData.importedSources.length})
+                    </div>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      {updatesData.importedSources.map((imp) => (
+                        <div
+                          key={imp.id}
+                          className="p-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] text-[11px]"
+                        >
+                          <div className="font-semibold text-[var(--text)]">{imp.summary}</div>
+                          <div className="font-mono-tech text-[10px] text-[var(--text-3)] truncate">
+                            {imp.sourceName} · SHA-256: {imp.sha256.slice(0, 16)}...
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {currentUser && (
+                  <form
+                    onSubmit={handleImportNormative}
+                    className="space-y-2 pt-3 border-t border-[var(--border)]"
+                  >
+                    <div className="font-semibold text-[var(--text)]">
+                      Registrar norma oficial verificada (BACN / Gaceta / CSJ)
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-2">
+                      <input
+                        required
+                        value={normImportForm.ley}
+                        onChange={(e) => setNormImportForm({ ...normImportForm, ley: e.target.value })}
+                        placeholder="Ley / Acordada (ej: Ley 7593/2025) *"
+                        className="h-9 px-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs text-[var(--text)] outline-none"
+                      />
+                      <input
+                        value={normImportForm.numero}
+                        onChange={(e) => setNormImportForm({ ...normImportForm, numero: e.target.value })}
+                        placeholder="Artículo o sección (ej: Art. 14)"
+                        className="h-9 px-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs text-[var(--text)] outline-none"
+                      />
+                    </div>
+                    <input
+                      value={normImportForm.url}
+                      onChange={(e) => setNormImportForm({ ...normImportForm, url: e.target.value })}
+                      placeholder="URL oficial (bacn.gov.py / gacetaoficial.gov.py / csj.gov.py)"
+                      className="w-full h-9 px-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs text-[var(--text)] outline-none"
+                    />
+                    <textarea
+                      required
+                      rows={2}
+                      value={normImportForm.contenido}
+                      onChange={(e) =>
+                        setNormImportForm({ ...normImportForm, contenido: e.target.value })
+                      }
+                      placeholder="Texto normativo oficial o síntesis verificada *"
+                      className="w-full p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs text-[var(--text)] outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={normImporting}
+                      className="h-9 px-4 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {normImporting ? 'Importando...' : 'Importar al RAG normativo'}
+                    </button>
+                    {normImportNotice && (
+                      <p className="text-[11px] text-[var(--text-2)]">{normImportNotice}</p>
+                    )}
+                  </form>
+                )}
               </div>
             )}
           </section>

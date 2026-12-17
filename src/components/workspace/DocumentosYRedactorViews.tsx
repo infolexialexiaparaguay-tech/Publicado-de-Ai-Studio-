@@ -19,7 +19,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { buildApiEndpoint, INTEGRATION_CONFIG } from '../../config/integration';
-import { getWorkspaceRequestHeaders } from '../../services/persistence';
+import { getWorkspaceRequestHeaders, isSessionAuthenticated } from '../../services/persistence';
 import { DEMO_CONTRACT_TEXT, type CaseRecord, type StoredDocumentRecord } from './workspaceTypes';
 import { MATERIAS } from '../../data/legalData';
 import { ARCHITECTURAL_MEDIA } from '../../data/institutionalContent';
@@ -45,6 +45,10 @@ interface OcrExtractResponse {
   };
   summary: string;
   readableQuality: string;
+  ocrMethod?: 'pdf_native' | 'tesseract_ocr' | 'plain_text';
+  ocrConfidence?: number | null;
+  jobId?: string;
+  pages?: Array<{ pageNumber: number; extractionMethod: string; confidence: number | null }>;
   notes: string;
   indexedDoc?: { docId: string; chunkCount: number; docName: string; expedienteRef: string } | null;
 }
@@ -78,6 +82,9 @@ interface IndexedDocMeta {
   docName: string;
   docType: string;
   expedienteRef: string;
+  ocrMethod?: string;
+  pageCount?: number;
+  storageKey?: string | null;
   chunkCount: number;
   charCount: number;
   indexedAt: string;
@@ -151,10 +158,19 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
   const [qaResult, setQaResult] = useState<PrivateDocQAResponse | null>(null);
 
   const loadIndexedDocs = async () => {
+    if (!isSessionAuthenticated()) {
+      setIndexedDocs([]);
+      return;
+    }
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.documentsIndexed), {
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders(),
       });
+      if (res.status === 401) {
+        setIndexedDocs([]);
+        return;
+      }
       if (res.ok) {
         const data = (await res.json()) as { documents?: IndexedDocMeta[] };
         setIndexedDocs(Array.isArray(data.documents) ? data.documents : []);
@@ -220,6 +236,7 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
 
         const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.documentsOcrExtract), {
           method: 'POST',
+          credentials: 'include',
           headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             fileName: file.name,
@@ -298,6 +315,7 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
 
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.documentsOcrExtract), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           fileName: docName,
@@ -349,6 +367,7 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
 
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.analyzeDocument), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           documentText: docText,
@@ -385,6 +404,7 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.contractsAnalyze), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           documentText: docText,
@@ -415,6 +435,7 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.documentsQa), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           question: qaQuestion.trim(),
@@ -433,10 +454,38 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
     }
   };
 
+  const handleDownloadIndexed = async (docId: string, fileName: string) => {
+    try {
+      const res = await fetch(
+        buildApiEndpoint(`${INTEGRATION_CONFIG.ENDPOINTS.documentsIndexed}/${encodeURIComponent(docId)}/download`),
+        {
+          method: 'GET',
+          credentials: 'include',
+          headers: getWorkspaceRequestHeaders(),
+        }
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setAnalysisError(data?.error || `No se pudo descargar el documento (HTTP ${res.status}).`);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName || `documento_${docId}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setAnalysisError('Error descargando el archivo privado.');
+    }
+  };
+
   const handleDeleteIndexed = async (docId: string) => {
     try {
-      await fetch(buildApiEndpoint(`${INTEGRATION_CONFIG.ENDPOINTS.documentsIndexed}/${docId}`), {
+      await fetch(buildApiEndpoint(`${INTEGRATION_CONFIG.ENDPOINTS.documentsIndexed}/${encodeURIComponent(docId)}`), {
         method: 'DELETE',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders(),
       });
       void loadIndexedDocs();
@@ -617,14 +666,21 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
               <div className="space-y-4">
                 {ocrResult && (
                   <div className="p-4 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] space-y-2 text-xs">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-[var(--text)]">
                         Extracción OCR y Entidades (#101-#104)
                       </span>
                       <span className="font-mono-tech text-[11px] lex-gold-text">
                         {ocrResult.classification.docType} · {ocrResult.classification.fueroProbable}
+                        {ocrResult.ocrMethod ? ` · ${ocrResult.ocrMethod}` : ''}
                       </span>
                     </div>
+                    {ocrResult.jobId && (
+                      <div className="font-mono-tech text-[10.5px] text-[var(--text-3)]">
+                        Job ingesta: {ocrResult.jobId}
+                        {ocrResult.pages ? ` · ${ocrResult.pages.length} pág.` : ''}
+                      </div>
+                    )}
                     <p className="text-[var(--text-2)] leading-relaxed">{ocrResult.summary}</p>
                     <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
                       <div>
@@ -834,16 +890,30 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
                           <div className="font-semibold text-[var(--text)] truncate">{d.docName}</div>
                           <div className="text-[10.5px] font-mono-tech text-[var(--text-3)]">
                             {d.expedienteRef} · {d.chunkCount} fragmentos · {d.docType}
+                            {d.ocrMethod ? ` · ${d.ocrMethod}` : ''}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteIndexed(d.docId)}
-                          aria-label="Eliminar del índice RAG"
-                          className="text-[var(--text-3)] hover:text-red-500 p-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {d.storageKey && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadIndexed(d.docId, d.docName)}
+                              aria-label="Descargar archivo privado"
+                              title="Descargar archivo original"
+                              className="text-[var(--text-3)] hover:text-[#2F5FFF] dark:hover:text-[#E7C878] p-1 cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteIndexed(d.docId)}
+                            aria-label="Eliminar del índice RAG"
+                            className="text-[var(--text-3)] hover:text-red-500 p-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))
                   )}
@@ -878,7 +948,7 @@ export const DocumentosView: React.FC<DocumentosViewProps> = ({
             </h3>
             {documents.length === 0 ? (
               <p className="text-xs text-[var(--text-3)]">
-                Aún no guardaste documentos en esta sesión local.
+                Aún no guardaste documentos en este espacio de trabajo.
               </p>
             ) : (
               <div className="space-y-2 max-h-40 overflow-y-auto">
@@ -1022,6 +1092,7 @@ III. PETITORIO / CLÁUSULAS FINALES:
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.draftDocument), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           docType: fields.docType,
@@ -1052,6 +1123,7 @@ III. PETITORIO / CLÁUSULAS FINALES:
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.documentsValidate), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           draftText: structuredPreview,
@@ -1089,6 +1161,7 @@ III. PETITORIO / CLÁUSULAS FINALES:
         buildApiEndpoint(`${INTEGRATION_CONFIG.ENDPOINTS.humanReview}/${reviewId}/decision`),
         {
           method: 'POST',
+          credentials: 'include',
           headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             status: 'approved',

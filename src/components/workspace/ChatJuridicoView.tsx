@@ -31,6 +31,7 @@ import type {
 } from './workspaceTypes';
 
 interface ChatJuridicoViewProps {
+  tenantKey?: string | null;
   materia: string;
   onChangeMateria: (m: string) => void;
   expedientes: CaseRecord[];
@@ -85,6 +86,7 @@ function formatComplexityLabel(level: LiveStreamProgress['complexityLevel']): st
 }
 
 export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
+  tenantKey = null,
   materia,
   onChangeMateria,
   expedientes,
@@ -100,11 +102,9 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   const [showRagPanel, setShowRagPanel] = useState(false);
   const [selectedRagStep, setSelectedRagStep] = useState(0);
 
-  const [conversations, setConversations] = useState<ChatConversation[]>(() => {
-    const parsed = persistenceService.readSync<ChatConversation[]>('conversations', []);
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    return [createInitialConversation('Laboral')];
-  });
+  const [conversations, setConversations] = useState<ChatConversation[]>(() => [
+    createInitialConversation('Laboral'),
+  ]);
 
   const [activeConvId, setActiveConvId] = useState<string>(() => conversations[0]?.id || '');
   const [tempMessages, setTempMessages] = useState<ChatMessage[]>([]);
@@ -122,6 +122,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
   const hasUserInteractedRef = useRef<boolean>(false);
+  const hydratedTenantRef = useRef<string | null>(null);
 
   const activeConv =
     conversations.find((c) => c.id === activeConvId) ||
@@ -131,26 +132,34 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
   const activeExpediente = expedientes.find((e) => e.id === activeExpedienteId) || null;
 
   useEffect(() => {
+    if (!tenantKey) {
+      hydratedTenantRef.current = null;
+      const fresh = createInitialConversation(materia);
+      setConversations([fresh]);
+      setActiveConvId(fresh.id);
+      return;
+    }
+
     let active = true;
+    hydratedTenantRef.current = null;
     void persistenceService.hydrate<ChatConversation[]>('conversations').then((remote) => {
-      if (
-        active &&
-        !hasUserInteractedRef.current &&
-        Array.isArray(remote) &&
-        remote.length > 0
-      ) {
+      if (!active) return;
+      if (!hasUserInteractedRef.current && Array.isArray(remote) && remote.length > 0) {
         setConversations(remote);
         setActiveConvId(remote[0].id);
       }
+      hydratedTenantRef.current = tenantKey;
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [tenantKey]);
 
   useEffect(() => {
-    persistenceService.write('conversations', conversations.slice(0, 20));
-  }, [conversations]);
+    if (tenantKey && hydratedTenantRef.current === tenantKey) {
+      void persistenceService.write('conversations', conversations.slice(0, 20));
+    }
+  }, [conversations, tenantKey]);
 
   useEffect(() => {
     return () => {
@@ -293,6 +302,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
     try {
       const streamRes = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.chatStream), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(requestBody),
         signal: controller.signal,
@@ -520,6 +530,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
         );
         const fallbackRes = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.chat), {
           method: 'POST',
+          credentials: 'include',
           headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(requestBody),
           signal: controller.signal,
@@ -581,7 +592,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
           role: 'ai',
           isError: true,
           materia,
-          text: `No fue posible obtener respuesta del motor de IA en este momento: ${message}\n\nPuedes verificar la configuración de GEMINI_API_KEY en Seguridad e Integraciones o consultar directamente los códigos vigentes indexados en la Biblioteca Normativa.`,
+          text: `No fue posible obtener respuesta del motor de IA en este momento: ${message}\n\nVerifica tu sesión, el estado del proveedor de IA configurado (Ollama local o Gemini opcional) en Seguridad e Integraciones (/api/panel), o consulta los códigos vigentes en la Biblioteca Normativa.`,
         });
       }
     } finally {
@@ -684,6 +695,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
     try {
       const res = await fetch(buildApiEndpoint(INTEGRATION_CONFIG.ENDPOINTS.humanReview), {
         method: 'POST',
+        credentials: 'include',
         headers: getWorkspaceRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           title: `Dictamen / Respuesta LEXIA AI (${msg.materia || materia})`,
@@ -739,7 +751,7 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
               </h2>
             </div>
             <p className="text-xs text-[#CBD5E1] max-w-md leading-relaxed">
-              Grounding actual activo: índice léxico curado sobre legislación paraguaya + contexto de expediente/documento. Conectores vectoriales externos (Supabase pgvector / Firecrawl / MCP) se activan al cargar credenciales.
+              Grounding actual activo: índice léxico curado y fuentes oficiales importadas en PostgreSQL + búsqueda híbrida vectorial/léxica sobre documentos OCR privados aislados por estudio.
             </p>
           </div>
 
@@ -935,10 +947,10 @@ export const ChatJuridicoView: React.FC<ChatJuridicoViewProps> = ({
                     disabled={isTyping}
                     title={
                       m === 'Fast'
-                        ? 'Respuesta rápida (gemini-3.5-flash-lite)'
+                        ? 'Respuesta rápida con el proveedor IA activo (Ollama local o Gemini opcional)'
                         : m === 'Pro'
-                          ? 'Análisis equilibrado (gemini-4-hydrogen · Thinking LOW)'
-                          : 'Investigación profunda compleja (gemini-4-hydrogen · Thinking HIGH)'
+                          ? 'Análisis equilibrado con contexto RAG normativo y privado del estudio'
+                          : 'Investigación profunda multi-criterio con verificación ampliada'
                     }
                     className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer disabled:cursor-not-allowed ${
                       mode === m

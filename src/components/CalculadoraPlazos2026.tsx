@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Calendar, Clock, MessageSquare, Scale } from 'lucide-react';
+import { AlertTriangle, Calendar, Clock, Info, MessageSquare, Scale } from 'lucide-react';
 import { useParaguayClock } from './ContactRealtimeSection';
 
 export const FERIADOS_PARAGUAY_2026 = [
@@ -19,6 +19,52 @@ export const FERIADOS_PARAGUAY_2026 = [
 ];
 
 export const FERIADOS_SET = new Set(FERIADOS_PARAGUAY_2026.map((f) => f.fecha));
+
+export type FueroCalculoType =
+  | 'civil_cpc'
+  | 'laboral_cpl'
+  | 'contencioso_admin'
+  | 'constitucional_amparo';
+
+const FUERO_CONFIG: Record<
+  FueroCalculoType,
+  {
+    label: string;
+    norma: string;
+    excluyeFeriaEnero: boolean;
+    notaFeria: string;
+    horaCargoNota: string;
+  }
+> = {
+  civil_cpc: {
+    label: 'Civil y Comercial (Ley 1337/88 CPC)',
+    norma: 'Arts. 148–150 CPC · Ley 1337/88',
+    excluyeFeriaEnero: true,
+    notaFeria: 'Feria judicial de enero (02 al 31 de enero) excluida automáticamente salvo habilitación expresa.',
+    horaCargoNota: 'Cargo ordinario hasta 18:00 hs o primeras horas del día hábil siguiente según acordada SGT/cargo.',
+  },
+  laboral_cpl: {
+    label: 'Laboral (Ley 742/61 CPL)',
+    norma: 'Código Procesal del Trabajo · Ley 742/61',
+    excluyeFeriaEnero: true,
+    notaFeria: 'Feria judicial de enero excluida en juicios laborales ordinarios salvo medidas urgentes habilitadas.',
+    horaCargoNota: 'Cargo judicial hábil PY (verificar horario electrónico SGT / mesa de entrada).',
+  },
+  contencioso_admin: {
+    label: 'Contencioso-Administrativo (Ley 1462/35)',
+    norma: 'Ley 1462/35 y modif. Ley 4046/10',
+    excluyeFeriaEnero: true,
+    notaFeria: 'Aplicable a cómputo ante Tribunal de Cuentas; verificar plazos administrativos previos en sede administrativa (días hábiles administrativos o corridos según ley especial).',
+    horaCargoNota: 'Verificar fecha exacta de notificación de resolución administrativa agotando vía.',
+  },
+  constitucional_amparo: {
+    label: 'Constitucional / Amparo y Cautelares',
+    norma: 'Art. 134 CN · Arts. 565–588 CPC',
+    excluyeFeriaEnero: false,
+    notaFeria: 'Los plazos en horas para amparos y medidas urgentes corren incluso durante feria judicial (juzgado de turno).',
+    horaCargoNota: 'Cómputo de momento a momento desde hora exacta de notificación.',
+  },
+};
 
 export type PlazoType =
   | 'habiles_3'
@@ -89,11 +135,18 @@ function buildAsuncionDate(year: number, month: number, day: number, hour: numbe
   return new Date(utcGuess - offsetMs);
 }
 
+export function isFeriaJudicialEnero(date: Date): boolean {
+  const month = date.getUTCMonth() + 1;
+  const day = date.getUTCDate();
+  return month === 1 && day >= 2 && day <= 31;
+}
+
 export const CalculadoraPlazos2026: React.FC = () => {
   const { timeStr, dateStr } = useParaguayClock();
 
+  const [fuero, setFuero] = useState<FueroCalculoType>('civil_cpc');
+  const [excluirFeriaEnero, setExcluirFeriaEnero] = useState(true);
   const [fechaInicio, setFechaInicio] = useState(() => getAsuncionDateKey());
-
   const [tipoPlazo, setTipoPlazo] = useState<PlazoType>('habiles_18');
   const [horaNotificacion, setHoraNotificacion] = useState('12:00');
   const [nowMinute, setNowMinute] = useState(Date.now());
@@ -104,6 +157,12 @@ export const CalculadoraPlazos2026: React.FC = () => {
     }, 1000);
     return () => clearInterval(timer);
   }, []);
+
+  const fueroInfo = FUERO_CONFIG[fuero];
+
+  useEffect(() => {
+    setExcluirFeriaEnero(fueroInfo.excluyeFeriaEnero);
+  }, [fueroInfo.excluyeFeriaEnero]);
 
   const calculo = useMemo(() => {
     if (!fechaInicio) return null;
@@ -126,11 +185,13 @@ export const CalculadoraPlazos2026: React.FC = () => {
       if (day === 0 || day === 6) return false;
       const dateKey = toUtcDateKey(date);
       if (FERIADOS_SET.has(dateKey)) return false;
+      if (excluirFeriaEnero && isFeriaJudicialEnero(date)) return false;
       return true;
     };
 
     let deadlineDate: Date;
     const feriadosIntermedios: { fecha: string; nombre: string }[] = [];
+    let feriaExcluida = false;
 
     if (config.tipo === 'horas') {
       const [rawNh, rawNm] = horaNotificacion.split(':').map(Number);
@@ -143,6 +204,7 @@ export const CalculadoraPlazos2026: React.FC = () => {
       cursor.setUTCDate(cursor.getUTCDate() + config.valor);
       while (!isHabil(cursor)) {
         const dateKey = toUtcDateKey(cursor);
+        if (excluirFeriaEnero && isFeriaJudicialEnero(cursor)) feriaExcluida = true;
         const feriadoMatch = FERIADOS_PARAGUAY_2026.find((f) => f.fecha === dateKey);
         if (feriadoMatch && !feriadosIntermedios.some((f) => f.fecha === dateKey)) {
           feriadosIntermedios.push(feriadoMatch);
@@ -166,6 +228,7 @@ export const CalculadoraPlazos2026: React.FC = () => {
         if (isHabil(curr)) {
           diasContados++;
         } else {
+          if (excluirFeriaEnero && isFeriaJudicialEnero(curr)) feriaExcluida = true;
           const feriadoMatch = FERIADOS_PARAGUAY_2026.find((f) => f.fecha === dateKey);
           if (feriadoMatch && !feriadosIntermedios.some((f) => f.fecha === dateKey)) {
             feriadosIntermedios.push(feriadoMatch);
@@ -193,8 +256,8 @@ export const CalculadoraPlazos2026: React.FC = () => {
     const semaforo: 'verde' | 'amarillo' | 'rojo' = isVencido
       ? 'rojo'
       : totalHoursLeft < 48
-      ? 'amarillo'
-      : 'verde';
+        ? 'amarillo'
+        : 'verde';
 
     const absDiff = Math.abs(diffMs);
     const cdDays = Math.floor(absDiff / (1000 * 60 * 60 * 24));
@@ -230,14 +293,15 @@ export const CalculadoraPlazos2026: React.FC = () => {
       cdSeconds,
       config,
       feriadosIntermedios,
+      feriaExcluida,
     };
-  }, [fechaInicio, tipoPlazo, horaNotificacion, nowMinute]);
+  }, [fechaInicio, tipoPlazo, horaNotificacion, nowMinute, excluirFeriaEnero]);
 
   const handleAddToCalendar = () => {
     if (!calculo) return;
     const { deadlineDate, deadlineTimeFormatted, config } = calculo;
-    const title = `Vencimiento Judicial: ${config.label}`;
-    const desc = `Vencimiento calculado según Art. 148 del Código Procesal Civil Paraguayo por LexIAParaguay. Hora límite PY: ${deadlineTimeFormatted} hs. Ref: ${config.articuloReferencia}`;
+    const title = `Vencimiento Judicial (${fueroInfo.label}): ${config.label}`;
+    const desc = `Vencimiento referencial calculado según ${fueroInfo.norma} por LexIAParaguay. Hora límite PY: ${deadlineTimeFormatted} hs. Ref: ${config.articuloReferencia}. Verificar contra cédula y SGT CSJ.`;
 
     const formatIcsUtc = (date: Date) =>
       date.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
@@ -270,23 +334,23 @@ export const CalculadoraPlazos2026: React.FC = () => {
 
   const whatsappNotifyUrl = useMemo(() => {
     if (!calculo) return 'https://wa.me/595983649896';
-    const msg = `Alerta de Plazo Judicial - LexIAParaguay\nPlazo: ${calculo.config.label}\nFecha Notificación: ${fechaInicio}\nFecha de Vencimiento: ${calculo.deadlineFormatted} a las ${calculo.deadlineTimeFormatted} hs\nEstado: ${calculo.isVencido ? 'VENCIDO' : `${calculo.cdDays}d ${calculo.cdHours}h ${calculo.cdMinutes}m restantes`}\nFundamento: Art. 148 CPC Paraguayo.\nHora oficial PY: ${timeStr}`;
+    const msg = `Alerta de Plazo Judicial - LexIAParaguay\nFuero: ${fueroInfo.label}\nPlazo: ${calculo.config.label}\nFecha Notificación: ${fechaInicio}\nFecha de Vencimiento referencial: ${calculo.deadlineFormatted} a las ${calculo.deadlineTimeFormatted} hs\nEstado: ${calculo.isVencido ? 'VENCIDO' : `${calculo.cdDays}d ${calculo.cdHours}h ${calculo.cdMinutes}m restantes`}\nFundamento: ${fueroInfo.norma}.\nHora oficial PY: ${timeStr}`;
     return `https://wa.me/595983649896?text=${encodeURIComponent(msg)}`;
-  }, [calculo, fechaInicio, timeStr]);
+  }, [calculo, fechaInicio, timeStr, fueroInfo]);
 
   return (
     <div className="lex-card text-[var(--text)] rounded-[28px] p-6 md:p-8 transition-colors">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[var(--border)] pb-5 mb-6">
         <div>
           <p className="text-xs font-mono-tech uppercase tracking-widest lex-gold-text">
-            Código Procesal Civil Paraguayo · Módulo 07
+            {fueroInfo.norma} · Módulo 07
           </p>
           <h3 className="font-serif-display text-2xl sm:text-3xl font-semibold text-[var(--text)] flex items-center gap-2.5 mt-1">
             <Scale className="w-5 h-5 text-[#2F5FFF] dark:text-[#E7C878] shrink-0" aria-hidden="true" />
             <span>Calculadora de Plazos Judiciales 2026</span>
           </h3>
           <p className="text-xs sm:text-sm text-[var(--text-2)] mt-1">
-            Cómputo según Arts. 148–150 CPC con exclusión de fines de semana y feriados judiciales CSJ 2026.
+            Cómputo orientativo con exclusión de fines de semana, feriados CSJ 2026 y opción de feria judicial de enero.
           </p>
         </div>
 
@@ -304,7 +368,24 @@ export const CalculadoraPlazos2026: React.FC = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+        <label className="block">
+          <span className="block text-[11px] font-semibold text-[var(--text-3)] uppercase tracking-wider mb-1.5">
+            Fuero / Régimen procesal
+          </span>
+          <select
+            value={fuero}
+            onChange={(e) => setFuero(e.target.value as FueroCalculoType)}
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] focus:outline-none focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs font-medium cursor-pointer"
+          >
+            {Object.entries(FUERO_CONFIG).map(([key, item]) => (
+              <option key={key} value={key}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
         <label className="block">
           <span className="block text-[11px] font-semibold text-[var(--text-3)] uppercase tracking-wider mb-1.5">
             Fecha de notificación (cédula / nota)
@@ -324,7 +405,7 @@ export const CalculadoraPlazos2026: React.FC = () => {
           <select
             value={tipoPlazo}
             onChange={(e) => setTipoPlazo(e.target.value as PlazoType)}
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] focus:outline-none focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-sm font-medium cursor-pointer"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] focus:outline-none focus:border-[#2F5FFF] dark:focus:border-[#D6B25E] text-xs font-medium cursor-pointer"
           >
             {Object.entries(PLAZOS_MAP).map(([key, item]) => (
               <option key={key} value={key}>
@@ -347,6 +428,22 @@ export const CalculadoraPlazos2026: React.FC = () => {
         </label>
       </div>
 
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] text-xs">
+        <label className="inline-flex items-center gap-2 cursor-pointer text-[var(--text)] font-medium">
+          <input
+            type="checkbox"
+            checked={excluirFeriaEnero}
+            onChange={(e) => setExcluirFeriaEnero(e.target.checked)}
+            className="w-4 h-4 rounded accent-[#2F5FFF] dark:accent-[#D6B25E]"
+          />
+          <span>Excluir feria judicial de enero (02 al 31 de enero)</span>
+        </label>
+        <span className="text-[11px] text-[var(--text-3)] flex items-center gap-1.5">
+          <Info className="w-3.5 h-3.5 lex-gold-text shrink-0" />
+          <span>{fueroInfo.notaFeria}</span>
+        </span>
+      </div>
+
       {calculo && (
         <div className="space-y-4">
           <div className="p-6 rounded-2xl bg-[#05070F] text-white border border-[#D6B25E]/30">
@@ -358,15 +455,15 @@ export const CalculadoraPlazos2026: React.FC = () => {
                       calculo.semaforo === 'verde'
                         ? 'text-emerald-300'
                         : calculo.semaforo === 'amarillo'
-                        ? 'text-amber-300'
-                        : 'text-red-300'
+                          ? 'text-amber-300'
+                          : 'text-red-300'
                     }`}
                   >
                     {calculo.isVencido
                       ? 'Estado: Plazo vencido'
                       : calculo.semaforo === 'amarillo'
-                      ? 'Estado: Plazo crítico (< 48 horas)'
-                      : 'Estado: Plazo en término (> 48 horas)'}
+                        ? 'Estado: Plazo crítico (< 48 horas)'
+                        : 'Estado: Plazo en término (> 48 horas)'}
                   </span>
                   <span aria-hidden="true" className="text-[#64748B]">·</span>
                   <span className="text-[#E7C878]">{calculo.config.articuloReferencia}</span>
@@ -380,6 +477,9 @@ export const CalculadoraPlazos2026: React.FC = () => {
                   <span className="font-mono-tech font-semibold text-white tabular-nums">
                     {calculo.deadlineTimeFormatted} hs
                   </span>
+                </div>
+                <div className="text-[11px] text-[#94A3B8] mt-1">
+                  Supuesto aplicado: {fueroInfo.horaCargoNota}
                 </div>
               </div>
 
@@ -396,17 +496,27 @@ export const CalculadoraPlazos2026: React.FC = () => {
               </div>
             </div>
 
-            {calculo.feriadosIntermedios.length > 0 && (
+            {(calculo.feriadosIntermedios.length > 0 || calculo.feriaExcluida) && (
               <div className="mt-5 pt-4 border-t border-white/10 text-xs text-[#CBD5E1] flex items-center gap-2 flex-wrap">
-                <span className="font-semibold text-white">Feriados CSJ excluidos del cómputo:</span>
+                <span className="font-semibold text-white">Días inhábiles excluidos del cómputo:</span>
+                {calculo.feriaExcluida && (
+                  <span className="font-mono-tech text-[#E7C878]">Feria Judicial de Enero</span>
+                )}
                 {calculo.feriadosIntermedios.map((f, i) => (
                   <span key={f.fecha} className="font-mono-tech text-[#E7C878]">
-                    {i > 0 && '· '}
+                    {(i > 0 || calculo.feriaExcluida) && '· '}
                     {f.nombre} ({f.fecha})
                   </span>
                 ))}
               </div>
             )}
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/25 border border-amber-300/60 dark:border-amber-700/50 text-xs text-amber-900 dark:text-amber-100 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              <strong>Aviso profesional:</strong> cálculo estrictamente orientativo que no contempla asuetos distritales específicos, suspensiones de términos por acordadas extraordinarias de la CSJ ni ampliaciones por distancia. Verificar siempre en cédula electrónica / SGT (<code className="font-mono-tech">pj.gov.py</code>).
+            </span>
           </div>
 
           <div className="flex flex-wrap gap-3">

@@ -36,14 +36,14 @@ export interface AuditChangeRecord {
 
 export const AUDIT_METADATA = {
   plataforma: 'LexIAParaguay',
-  versionDoc: '2026.12-multiagent-r4',
+  versionDoc: '2026.12-selfhost-r5',
   urlCompartidaCloudRun:
     'https://ais-pre-yyel7kssjlm6i47bnljg2e-230709042813.us-east1.run.app',
   urlDesarrolloCloudRun:
     'https://ais-dev-yyel7kssjlm6i47bnljg2e-230709042813.us-east1.run.app',
   rutaAuditoria: '/audit',
-  stackPrincipal: 'React 19 + TypeScript + Vite 8 + Tailwind CSS v4 + Express (Node.js 22)',
-  sdkIa: '@google/genai ^3.7.0 (GenerateContent + Interactions API store: false en backend)',
+  stackPrincipal: 'React 19 + TypeScript + Vite 8 + Tailwind CSS v4 + Express (Node.js 22) + PostgreSQL RLS',
+  sdkIa: 'AIProvider desacoplado: Ollama local prioritario (http://127.0.0.1:11434) + Gemini opcional (@google/genai, store: false)',
 };
 
 export const AUDIT_SYSTEM_PROMPT_SUMMARY = `Resumen verificado de SYSTEM_INSTRUCTION_BASE en /server.ts:
@@ -60,45 +60,45 @@ export const AUDIT_SYSTEM_PROMPT_SUMMARY = `Resumen verificado de SYSTEM_INSTRUC
 export const AUDIT_MODEL_INVENTORY = [
   {
     endpoint: 'POST /api/chat y /api/chat/stream (modo Fast)',
-    modelo: 'gemini-3.5-flash-lite',
-    thinkingConfig: 'Omitido (respuesta directa de mínima latencia) + Orquestador #151 + Verificador #9/#153',
-    temperature: '0.2 (fijada explícitamente en MODEL_MODE_PROFILES.Fast)',
-    limitesEntrada: 'Últimos 20 mensajes, máx. 12.000 chars/mensaje; expedienteContext 4.000 chars; documentContext 10.000 chars',
+    modelo: 'Ollama local (OLLAMA_MODEL, ej. qwen2.5:7b-instruct) o Gemini Flash-Lite si AI_PROVIDER=gemini',
+    thinkingConfig: 'Respuesta directa de baja latencia + Orquestador #151 + Verificador #9/#153',
+    temperature: '0.2 fijada en perfil Fast del AIProvider',
+    limitesEntrada: 'Requiere sesión HttpOnly + x-lexia-csrf; últimos 20 mensajes, máx. 12.000 chars/mensaje; expediente 4.000 chars',
   },
   {
     endpoint: 'POST /api/chat y /api/chat/stream (modo Pro)',
-    modelo: 'gemini-4-hydrogen',
-    thinkingConfig: 'ThinkingLevel.LOW + Orquestador #151 + RAG híbrido/privado #110 + Verificador #9/#153',
-    temperature: 'Omitida explícitamente según especificación SDK Gemini 4',
-    limitesEntrada: 'Últimos 20 mensajes + fragmentos RAG oficiales y privados aislados por x-lexia-workspace-id',
+    modelo: 'Ollama local (OLLAMA_MODEL) o Gemini opcional si AI_PROVIDER=gemini',
+    thinkingConfig: 'Orquestador #151 + RAG normativo e índice privado aislado por tenant_id + Verificador #9/#153',
+    temperature: '0.25 en Ollama o ThinkingLevel.LOW cuando se habilita Gemini',
+    limitesEntrada: 'Requiere sesión autenticado + CSRF; fragmentos privados filtrados estrictamente por tenant_id con RLS',
   },
   {
     endpoint: 'POST /api/chat y /api/chat/stream (modo Research)',
-    modelo: 'gemini-4-hydrogen',
-    thinkingConfig: 'ThinkingLevel.HIGH + Perfiles PY-1..PY-10 + Verificador epistémico',
-    temperature: 'Omitida explícitamente según especificación SDK Gemini 4',
-    limitesEntrada: 'Razonamiento profundo + fragmentos RAG híbridos (corpus local, privado y pgvector/FastAPI si están configurados)',
+    modelo: 'Ollama local (OLLAMA_RESEARCH_MODEL, ej. qwen2.5:14b-instruct) o Gemini opcional',
+    thinkingConfig: 'Razonamiento profundo + Perfiles PY-1..PY-10 + Verificador epistémico + RAG híbrido',
+    temperature: '0.25 en Ollama o ThinkingLevel.HIGH cuando se habilita Gemini',
+    limitesEntrada: 'Corpus curado + fuentes importadas verificables + fragmentos privados y vectores pgvector si la extensión existe',
   },
   {
-    endpoint: 'POST /api/analyze-document (visor legacy)',
-    modelo: 'gemini-4-hydrogen',
-    thinkingConfig: 'ThinkingLevel.LOW + responseMimeType: application/json',
-    temperature: 'Omitida explícitamente según especificación SDK Gemini 4',
-    limitesEntrada: 'documentText máx. 14.000 caracteres',
+    endpoint: 'POST /api/documents/ocr-extract (Ingesta Documental)',
+    modelo: 'Motor local determinístico en servidor: pdf-parse v2 + Tesseract.js / pdftoppm (sin enviar archivos a la nube)',
+    thinkingConfig: 'Extracción página por página + SHA-256 + almacenamiento binario privado en disco; enriquecimiento semántico IA opcional',
+    temperature: '0.15 cuando el proveedor IA está disponible para resumen/entidades',
+    limitesEntrada: 'Base64/binario hasta MAX_UPLOAD_BYTES (10 MB por defecto); rechazo HTTP 422 ante PDF corrupto',
   },
   {
-    endpoint: 'POST /api/documents/ocr-extract · /api/documents/qa · /api/contracts/analyze · /api/cases/analyze · /api/intake/triage',
-    modelo: 'gemini-3.5-flash-lite (ai.interactions.create con store: false)',
-    thinkingConfig: 'response_format mime_type: application/json (schema JSON estricto)',
-    temperature: '0.15 para extracción determinística y latencia interactiva (1-3s)',
-    limitesEntrada: 'Multimodal PDF/imagen base64 hasta 9 MB (~6 MB binarios) o texto hasta 16.000–22.000 caracteres',
+    endpoint: 'POST /api/documents/qa · /api/contracts/analyze · /api/cases/analyze · /api/intake/triage',
+    modelo: 'AIProvider activo (Ollama local prioritario / Gemini opcional)',
+    thinkingConfig: 'JSON estricto validado con esquemas + citas obligatorias a fragmentos recuperados por tenant_id',
+    temperature: '0.15 para extracción determinística y matriz contractual/probatoria',
+    limitesEntrada: 'Texto extraído hasta 16.000–22.000 caracteres; aislamiento total multi-tenant',
   },
   {
     endpoint: 'POST /api/draft-document y POST /api/documents/validate',
-    modelo: 'gemini-4-hydrogen (Redactor) · gemini-3.5-flash-lite + reglas determinísticas (Validador #19/#20)',
-    thinkingConfig: 'ThinkingLevel.LOW en redacción; checklist determinístico + interacciones JSON en validación',
-    temperature: 'Omitida en Gemini 4; 0.15 en Validador',
-    limitesEntrada: 'Exige marcadores [COMPLETAR: ...]; exportación final bloqueada hasta aprobación en Compuerta #157',
+    modelo: 'AIProvider activo + checklist determinístico en server/orchestrator.ts (Validador #19/#20)',
+    thinkingConfig: 'Exige marcadores [COMPLETAR: ...]; bloqueo de exportación final hasta aprobación en Compuerta #157',
+    temperature: '0.25 en redacción / 0.15 en validación',
+    limitesEntrada: 'Requiere rol autorizado y CSRF; trazabilidad registrada en tabla audit_trail',
   },
 ];
 
@@ -106,37 +106,37 @@ export const AUDIT_ARCHITECTURE_LAYERS = [
   {
     capa: 'Capa 1 · Orquestador Central (#151) y Perfiles Paraguay (PY-1..PY-10)',
     detalle:
-      'server/orchestrator.ts y server/agentsRegistry.ts clasifican intención, materia, riesgo e invocan selectivamente agentes del catálogo de 54 agentes y perfiles normativos PY-1..PY-10 sin crear chatbots aislados.',
+      'server/orchestrator.ts y server/agentsRegistry.ts clasifican intención, materia, riesgo y reportan el estado verificable real de los 54 agentes (verificado, en prueba o bloqueado por dependencia).',
   },
   {
-    capa: 'Capa 2 · Conocimiento Normativo Oficial + RAG Privado Aislado (#110)',
+    capa: 'Capa 2 · Conocimiento Normativo Oficial + RAG Híbrido Aislado (#110)',
     detalle:
-      'server/knowledgeService.ts combina recuperación léxica sobre normativeIndex.ts (17 leyes/códigos curados) con fragmentos privados por expediente indexados tras OCR (#101-#104), aislados estrictamente por workspaceId.',
+      'server/knowledgeService.ts combina normativeIndex.ts, fuentes oficiales importadas en PostgreSQL (normative_sources / normative_articles) y chunks privados por tenant_id, usando embeddings/pgvector si están disponibles y búsqueda léxica como respaldo.',
   },
   {
     capa: 'Capa 3 · Verificación Jurídica y Antialucinación (#9, #152, #153, #154)',
     detalle:
-      'verifyLegalResponse contrasta citas detectadas contra el corpus recuperado y fragmentos privados, calcula riesgo de alucinación y emite advertencias explícitas de verificación en BACN, Gaceta Oficial y CSJ.',
+      'verifyLegalResponse contrasta citas detectadas contra el corpus recuperado y fragmentos privados, calcula riesgo de alucinación y exige remisión explícita a BACN, Gaceta Oficial y CSJ.',
   },
   {
-    capa: 'Capa 4 · Motores Especializados (Contratos #21/#23, Casos #32/#37/#38/#106, Redactor/Validador #19/#20, Triage #112/#122/#128)',
+    capa: 'Capa 4 · Motores Especializados + OCR Local Real (server/ocrService.ts)',
     detalle:
-      'Endpoints dedicados usando Interactions API (store: false) y schemas JSON estrictos para matriz contractual, cronología, matriz probatoria, checklist formal de escritos y clasificación inicial con creación de tareas (#116).',
+      'Extracción nativa de PDF con pdf-parse v2, OCR de imágenes/escaneos con Tesseract.js (y pdftoppm para PDFs escaneados), análisis de contratos, casos, validación formal [COMPLETAR] y triage de clientes.',
   },
   {
-    capa: 'Capa 5 · Control Humano (#157), Confidencialidad (#155), Privacidad (#141-#146) y Bitácora (#158)',
+    capa: 'Capa 5 · Control Humano (#157), Autenticación Real, Privacidad y Bitácora (#158)',
     detalle:
-      'server/auditAndStore.ts retiene escritos y dictámenes de alto impacto en Compuerta #157 hasta aprobación profesional expresa con matrícula, registra trazabilidad cronológica en #158 y gestiona inventario de datos/brechas con cautela sobre Ley 7593/2025.',
+      'server/auth.ts implementa hashing scrypt, cookies HttpOnly (lexia_sid), CSRF (x-lexia-csrf), bloqueo por intentos fallidos, RBAC (owner/admin/abogado/asistente/lectura) y rechazo 403 ante suplantación de x-lexia-workspace-id.',
   },
   {
     capa: 'Capa 6 · Presentación Unificada Dual-Theme + Progreso SSE en Tiempo Real (React 19)',
     detalle:
-      'Fusiona el portal institucional con el espacio operativo jurídico y el nuevo Centro Multiagente (54 agentes), consumiendo SSE (/api/chat/stream) con orquestación visible, verificación epistémica y envío directo a revisión humana.',
+      'Portal institucional + espacio operativo jurídico en castellano con tema claro/oscuro, panel real de sesión/equipo, consumo SSE con cookie HttpOnly y centro /audit transparente.',
   },
   {
-    capa: 'Capa 7 · Persistencia Abstracta, Seguridad Backend y Contenerización Autónoma (Dockerfile)',
+    capa: 'Capa 7 · PostgreSQL Multi-Tenant + RLS, Storage Privado y Contenerización Autónoma',
     detalle:
-      'src/services/persistence.ts (localStorage + Supabase proxy por workspace), rate limiting por IP, aislamiento estricto de GEMINI_API_KEY y Dockerfile para despliegue en Cloud Run propio o dominio www.lexiapy.com.',
+      'Esquema SQL versionado en /migrations (001..003 up/down) con Row Level Security por app.current_tenant_id, almacenamiento binario privado fuera de /public, scripts de backup/restore y Dockerfile listo para despliegue autónomo.',
   },
 ];
 
@@ -191,79 +191,65 @@ export const AUDIT_COMPONENTS: Array<{
 ];
 
 export const AUDIT_DECISION_FLOW = [
-  '1. Entrada de usuario: selecciona fuero/materia (14 áreas PY), modo (Fast / Pro / Research), expediente opcional y/o documento adjunto.',
-  '2. Rate Limiting y Validación (Express): aiRateLimiter limita a 25 req/min por IP; valida arreglo messages no vacío, presencia de GEMINI_API_KEY y evalúa complejidad (estándar / compleja / alta_complejidad).',
-  '3. Recuperación Normativa (Motor RAG Híbrido): retrieveNormativeContext puntúa artículos vigentes de normativeIndex.ts (13 códigos PY) y, si están configurados, consulta Supabase pgvector (gemini-embedding-2 + RPC) o FastAPI (/rag/retrieve).',
-  '4. Construcción de perfil: Fast usa gemini-3.5-flash-lite (temperature: 0.2); Pro y Research usan gemini-4-hydrogen (ThinkingLevel LOW/HIGH; temperature omitida por SDK Gemini 4).',
-  '5. Streaming SSE de 4 etapas o JSON: /api/chat/stream emite eventos status (context -> rag con ragTrace -> thinking con heartbeats -> streaming), chunk incremental con conteo de palabras/caracteres y done; /api/chat responde JSON completo para integraciones y compatibilidad.',
-  '6. Degradación controlada y cancelación: reintento/degradación ante 503 transitorio antes del primer chunk, cancelación limpia vía AbortController y cierre de conexión res.on(close), y códigos HTTP explícitos (400 / 429 / 502 / 503 / 500) sin filtrar claves.',
+  '1. Autenticación y Aislamiento: el usuario inicia sesión con cookie HttpOnly (lexia_sid) y CSRF (x-lexia-csrf); el middleware requireAuth resuelve tenant_id y rol desde PostgreSQL y rechaza cualquier intento de suplantación por header.',
+  '2. Rate Limiting y Validación (Express): aiRateLimiter y auth_rate_limits previenen abuso; valida entrada, disponibilidad del proveedor IA (Ollama local o Gemini opcional) y evalúa complejidad.',
+  '3. Recuperación Normativa (Motor RAG Híbrido): server/knowledgeService.ts combina normativeIndex.ts, fuentes oficiales importadas en normative_articles y documentos privados del tenant_id (pgvector si está activo, léxico como respaldo garantizado).',
+  '4. Inferencia Desacoplada (AIProvider): prioridad para Ollama local (sin costos ni fuga de datos); Gemini opcional solo si AI_PROVIDER=gemini y AI_DISABLE_EXTERNAL no es true.',
+  '5. Streaming SSE de 4 etapas o JSON: /api/chat/stream emite eventos status (context -> rag con ragTrace -> thinking -> streaming), chunk incremental y done; /api/chat responde JSON completo tras ejecutar verifyLegalResponse.',
+  '6. Degradación controlada y cancelación: ante caída de Ollama/Gemini devuelve HTTP 503 estructurado (AI_PROVIDER_UNAVAILABLE) sin filtrar secretos y permite cancelación por AbortController.',
 ];
 
 export const AUDIT_KNOWN_ISSUES: AuditChangeRecord[] = [
   {
-    fecha: '2026-12-11',
-    area: 'Acceso externo sin sesión a URL compartida (ais-pre / AI Studio)',
+    fecha: '2026-12-17',
+    area: 'Dependencias externas en el contenedor sandbox de AI Studio (PostgreSQL, Ollama, Tesseract poppler)',
     descripcion:
-      'El proxy administrado de Google AI Studio (ais-pre-*) antepone HTTP 302 a /__cookie_check.html -> aistudio.google.com/applet-auth-bridge para peticiones sin sesión Google. En el código ya se incorporaron Dockerfile, trust proxy, CORS configurable y /api/health para publicar de forma autónoma (Cloud Run propio o www.lexiapy.com) sin ese puente 302.',
-    estado: 'Mitigado',
-  },
-  {
-    fecha: '2026-12-11',
-    area: 'Conectores externos opcionales (Supabase pgvector / Firebase / Firecrawl / MCP)',
-    descripcion:
-      'El motor RAG híbrido activo enriquece el contexto usando el índice curado local (normativeIndex.ts) y deja listos los conectores pgvector/FastAPI y la sincronización de persistencia vía /api/state/:key. La conexión en la nube queda activa en cuanto el operador cargue SUPABASE_URL y SUPABASE_ANON_KEY.',
+      'Dentro del entorno efímero de AI Studio no corren daemons de PostgreSQL ni Ollama ni binarios pdftoppm del sistema operativo; la suite npm test verifica en proceso PDFs reales con pdf-parse v2, aislamiento multi-tenant/CSRF y flujo Ollama mediante mock HTTP local. Para producción autónoma ver /ESTADO_REAL_Y_GUIA_DE_DESPLIEGUE.md.',
     estado: 'Pendiente de configuración / externa',
   },
   {
-    fecha: '2026-12-11',
-    area: 'Persistencia exclusiva en localStorage',
+    fecha: '2026-12-17',
+    area: 'Autenticación real con cookies HttpOnly, scrypt, CSRF y aislamiento multi-tenant RLS',
     descripcion:
-      'Reemplazada por la capa abstracta persistenceService (LocalStorageAdapter como respaldo offline + ExpressProxyAdapter / SupabaseDirectAdapter + exportación/importación JSON de respaldo en Configuración).',
-    estado: 'Resuelto',
-  },
-  {
-    fecha: '2026-12-11',
-    area: 'Latencia percibida de 7–24s y protección contra abuso',
-    descripcion:
-      'Implementado streaming SSE real en /api/chat/stream (ai.models.generateContentStream), indicadores de etapa/tiempo transcurrido en Chat, Analizador y Redactor, y rate limiting deslizante por IP en /api/*.',
-    estado: 'Resuelto',
-  },
-  {
-    fecha: '2026-12-11',
-    area: 'Documentación explícita de temperatura y thinkingLevel',
-    descripcion:
-      'Centralizado MODEL_MODE_PROFILES en server.ts (Fast: gemini-3.5-flash-lite temp 0.2; Pro/Análisis/Redactor: gemini-4-hydrogen ThinkingLevel.LOW; Research: ThinkingLevel.HIGH; temperatura omitida en Gemini 4 por especificación del SDK) y expuesto en /api/panel.',
-    estado: 'Resuelto',
-  },
-  {
-    fecha: '2026-12-13',
-    area: 'Progreso en tiempo real para consultas complejas, modo Research y cancelación SSE',
-    descripcion:
-      'Actualizado /api/chat/stream con clasificación de complejidad, 4 etapas en vivo (context, rag, thinking con heartbeats cada 1.8s y streaming), entrega temprana de ragTrace, conteo en vivo de palabras/caracteres, limpieza en res.on(close), corrección de modeOverride en consultas __RESEARCH__ y control Detener vía AbortController.',
+      'Reemplazada la antigua cabecera manipulable x-lexia-workspace-id por sesiones HttpOnly firmadas, contraseñas scrypt, bloqueo contra fuerza bruta, RBAC por rol y políticas Row Level Security en migrations/001..003.',
     estado: 'Resuelto',
   },
   {
     fecha: '2026-12-17',
-    area: 'Implementación e integración multiagente integral (54 agentes en 7 capas)',
+    area: 'IA local gratuita prioritaria (Ollama) + OCR real (pdf-parse v2 / Tesseract.js) + almacenamiento privado',
     descripcion:
-      'Implementados server/agentsRegistry.ts, server/orchestrator.ts, server/knowledgeService.ts, server/auditAndStore.ts y AgentesYGobernanzaView.tsx con orquestador #151, OCR multimodal (#101-#104), RAG privado aislado (#110/#155), análisis contractual y de casos (#21/#23/#32/#37/#38/#106), compuerta humana (#157), bitácora (#158), triage (#112/#122/#128) y cautela sobre Ley 7593/2025.',
+      'Implementados server/aiProvider.ts (Ollama + Gemini opcional), server/ocrService.ts (PDF nativo + OCR + disco privado fuera de /public) y server/knowledgeService.ts (importación y RAG híbrido).',
+    estado: 'Resuelto',
+  },
+  {
+    fecha: '2026-12-11',
+    area: 'Acceso externo sin sesión a URL compartida (ais-pre / AI Studio)',
+    descripcion:
+      'El proxy administrado de Google AI Studio (ais-pre-*) antepone HTTP 302 a applet-auth-bridge para peticiones sin sesión Google. El proyecto incluye Dockerfile y guía para despliegue autónomo en servidor propio o Cloud Run.',
+    estado: 'Mitigado',
+  },
+  {
+    fecha: '2026-12-17',
+    area: 'Implementación e integración multiagente integral (54 agentes con estado verificable honesto)',
+    descripcion:
+      'server/agentsRegistry.ts clasifica cada uno de los 54 agentes según verificación real (verificado / en prueba / bloqueado por dependencia) e incorpora certificationNotice explícito.',
     estado: 'Resuelto',
   },
 ];
 
 export const AUDIT_RECOMMENDATIONS = [
-  'Republicar desde Google AI Studio (Share / Publish verificando acceso público) o desplegar el Dockerfile en Cloud Run propio / www.lexiapy.com con GEMINI_API_KEY y ALLOWED_ORIGIN configurados para eliminar el redireccionamiento 302.',
-  'Crear la tabla lexia_workspace_state en Supabase (SQL provisto en /audit) y configurar SUPABASE_URL y SUPABASE_ANON_KEY en el servidor para activar sincronización multi-dispositivo.',
-  'Opcionalmente, crear la función RPC match_normativa_py con extensión pgvector en Supabase y definir SUPABASE_PGVECTOR_RPC para habilitar búsqueda semántica vectorial sobre boletines oficiales completos.',
-  'Verificar manualmente en navegador normal e incógnito las rutas /, /audit, /api/health y /api/panel tras la republicación final.',
+  'En servidor propio o VPS, levantar PostgreSQL (con pgvector opcional), ejecutar npm run migrate y crear la organización inicial con npm run create-admin.',
+  'Instalar Ollama localmente (ollama pull qwen2.5:7b-instruct y nomic-embed-text) y configurar AI_PROVIDER=ollama con AI_DISABLE_EXTERNAL=true para operación gratuita y privada.',
+  'Instalar tesseract-ocr-spa y poppler-utils (pdftoppm) en Linux/Docker para habilitar OCR sobre PDFs escaneados sin capa de texto digital.',
+  'Ejecutar npm test, npm run benchmark:ai y configurar copias automáticas con scripts/backup.sh antes de abrir acceso a estudios jurídicos.',
 ];
 
 export const AUDIT_VERIFICATION_GUIDE = [
-  '1. En modo normal e incógnito, abrir la URL pública seguida de /audit (por ejemplo https://www.lexiapy.com/audit o la URL de Cloud Run propio). Confirmar carga directa HTTP 200 sin redirección a applet-auth-bridge.',
-  '2. Verificar GET /api/health ({"status":"ok"}) y GET /api/panel para confirmar persistenceMode, streamingEnabled: true, rateLimitActive: true y estado de integraciones.',
-  '3. En LEXIA AI, enviar una consulta compleja en modo Pro o Research y comprobar la barra de progreso en 4 etapas (Contexto -> Fuentes RAG -> Análisis IA -> Redacción en vivo), la vista previa temprana de normas recuperadas, el conteo de palabras y el botón Detener.',
-  '4. En Seguridad e Integraciones, probar "Exportar respaldo JSON" y comprobar la descarga completa de expedientes, clientes, tareas, documentos y conversaciones.',
-  '5. En este Centro de Auditoría (/audit), ejecutar los casos TC-01 a TC-08 con "Probar en vivo" y verificar HTTP 200 (HTTP 400 en TC-06) y cero alucinaciones en TC-08.',
+  '1. En modo normal e incógnito, abrir /audit para comprobar carga pública de la ficha técnica y /api/health + /api/ready + /api/panel.',
+  '2. Crear una cuenta o iniciar sesión desde el botón de Acceso (cookie HttpOnly lexia_sid + CSRF x-lexia-csrf).',
+  '3. En LEXIA AI, enviar una consulta jurídica en modo Pro o Research (con Ollama o Gemini activo) y comprobar streaming SSE en 4 etapas y verificación antialucinación.',
+  '4. En Documentos, subir un PDF digital o imagen para verificar OCR local (pdf_native / tesseract_ocr), huella SHA-256, indexación en PostgreSQL y descarga autenticada.',
+  '5. En este Centro de Auditoría (/audit), ejecutar los casos TC-01 a TC-10 con sesión iniciada para comprobar respuestas y guardrails reales.',
 ];
 
 export const AUDIT_TEST_CASES: AuditTestCase[] = [
@@ -442,15 +428,15 @@ export const AUDIT_TEST_CASES: AuditTestCase[] = [
   {
     id: 'TC-09',
     categoria: 'Básico',
-    titulo: 'Inventario y gobernanza de los 54 agentes y perfiles PY-1..PY-10',
+    titulo: 'Inventario y gobernanza real de los 54 agentes y perfiles PY-1..PY-10',
     endpoint: '/api/agents/governance',
     method: 'GET',
     materia: 'Constitucional',
-    entrada: 'GET /api/agents/governance (con header x-lexia-workspace-id)',
+    entrada: 'GET /api/agents/governance (acceso público transparente sin headers manipulables)',
     resultadoEsperado:
-      'Devuelve el catálogo completo de 54 agentes con estado real (Operativo / Parcial / Pendiente externo), perfiles PY-1..PY-10 y estado de conectores externos.',
+      'Devuelve el catálogo completo de 54 agentes con clasificación honesta (verificado / en prueba / bloqueado por dependencia), certificationNotice explícito y estado real de servicios compartidos.',
     criterioAprobacion:
-      'HTTP 200 con summary.totalCatalogAgents === 54 y transparencia de conectores externos.',
+      'HTTP 200 con summary.totalCatalogAgents === 54, verifiedOperationalCount y certificationNotice.',
     payload: {},
   },
   {
@@ -481,17 +467,17 @@ export function buildAuditMarkdownDossier(): string {
     `Ruta pública de auditoría: ${AUDIT_METADATA.rutaAuditoria}`,
     '',
     '## # Descripción General',
-    `Plataforma LegalTech integrada para la República del Paraguay (${AUDIT_METADATA.stackPrincipal}). Reúne el portal institucional, asistente LEXIA AI con streaming SSE (${AUDIT_METADATA.sdkIa}), motor RAG híbrido normativo, capa de persistencia abstracta (localStorage fallback + Supabase), analizador documental SHA-256 + IA, redactor forense, calculadora de plazos procesales 2026 y liquidación laboral.`,
+    `Plataforma LegalTech multi-tenant para la República del Paraguay (${AUDIT_METADATA.stackPrincipal}). Reúne el portal institucional, asistente LEXIA AI con streaming SSE (${AUDIT_METADATA.sdkIa}), motor RAG híbrido normativo y documental, persistencia PostgreSQL con Row Level Security, OCR local (pdf-parse v2 + Tesseract.js), redactor forense, calculadora de plazos procesales 2026 y liquidación laboral.`,
     '',
     '## # Finalidad de la Aplicación',
     'Asistir a abogados matriculados, estudios jurídicos, estudiantes y operadores de justicia del Paraguay en investigación normativa, revisión preliminar de riesgos documentales, redacción de borradores y control de plazos procesales, operando siempre como apoyo al criterio profesional humano.',
     '',
     '## # Casos de Uso',
-    '- Consulta jurídica asistida en 14 fueros paraguayos con respuesta incremental SSE.',
-    '- Análisis estructurado de contratos y demandas con huella SHA-256.',
-    '- Redacción guiada de escritos forenses con marcadores [COMPLETAR: ...].',
+    '- Consulta jurídica asistida en 14 fueros paraguayos con respuesta incremental SSE y verificación antialucinación.',
+    '- Extracción OCR local de PDFs/imágenes y análisis de contratos con huella SHA-256.',
+    '- Redacción guiada de escritos forenses con marcadores [COMPLETAR: ...] y aprobación humana obligatoria.',
     '- Cómputo de plazos CPC 2026 y liquidación laboral en Guaraníes (Gs.).',
-    '- Gestión de expedientes, clientes y tareas con respaldo portátil JSON y sincronización Supabase opcional.',
+    '- Gestión multi-tenant aislada por organización de expedientes, clientes y tareas con respaldo portátil JSON.',
     '',
     '## # Arquitectura',
     ...AUDIT_ARCHITECTURE_LAYERS.map((l) => `- **${l.capa}**: ${l.detalle}`),
@@ -506,11 +492,11 @@ export function buildAuditMarkdownDossier(): string {
     AUDIT_SYSTEM_PROMPT_SUMMARY,
     '',
     '## # Herramientas Integradas',
-    '- Chat SSE LEXIA AI (/api/chat/stream y /api/chat) · Visor/Análisis IA (/api/analyze-document) · Redactor IA (/api/draft-document) · Persistencia opcional (/api/state/:key) · Webhook (/api/lead-webhook) · Diagnóstico (/api/panel y /api/health) · Calculadoras procesales/laborales determinísticas en cliente.',
+    '- Chat SSE LEXIA AI (/api/chat/stream y /api/chat) · OCR y RAG privado (/api/documents/*) · Contratos (/api/contracts/analyze) · Expedientes (/api/cases/analyze) · Redactor/Validador (/api/draft-document y /api/documents/validate) · Compuerta Humana (#157) · Triage (/api/intake/triage) · Auth/Equipo (/api/auth/*, /api/tenants/*) · Diagnóstico (/api/panel, /api/health, /api/ready).',
     '',
-    '## # APIs Conectadas',
-    '- Operativas: Express Backend integrado + Gemini Server API (@google/genai) con GEMINI_API_KEY + RAG léxico curado local + Rate Limiter en /api/*.',
-    '- Compatibles / pendientes de credenciales: Supabase (PostgREST + pgvector), Firebase, OpenAI, Firecrawl, MCP, FastAPI opcional.',
+    '## # APIs y Motores Conectados',
+    '- Backend propio Express + PostgreSQL con RLS (migrations/001..003) + Storage privado en disco + OCR local (pdf-parse v2 + Tesseract.js).',
+    '- Proveedor IA prioritario: Ollama local autoalojado (sin costo por token y sin salida de datos). Proveedor opcional: Gemini API (desactivable con AI_DISABLE_EXTERNAL=true).',
     '',
     '## # Modelo de IA',
     ...AUDIT_MODEL_INVENTORY.map(
@@ -518,15 +504,14 @@ export function buildAuditMarkdownDossier(): string {
     ),
     '',
     '## # Limitaciones',
-    '- El RAG vectorial externo (Supabase pgvector / Firecrawl) permanece en espera de credenciales; el grounding activo en caliente utiliza el índice curado local (normativeIndex.ts) + contexto adjunto.',
-    '- Sin credenciales externas de Supabase/Firebase, la persistencia opera mediante el adaptador localStorage-fallback (con respaldo/restauración JSON manual disponible).',
+    '- Las verificaciones automáticas en AI Studio validan en proceso PDFs digitales, mock de Ollama y aislamiento HTTP; PostgreSQL, el daemon Ollama y pdftoppm requieren levantarse en el host destino (ver ESTADO_REAL_Y_GUIA_DE_DESPLIEGUE.md).',
+    '- En producción sin DATABASE_URL el servidor rechaza almacenar datos en memoria volátil.',
     '- Naturaleza estrictamente asistencial sujeta a verificación ante BACN, PJ y CSJ.',
     '',
     '## # Seguridad',
-    '- GEMINI_API_KEY permanece estrictamente en backend (server.ts).',
-    '- Rate limiting deslizante por IP en /api/* (25 req/min en IA, 90 req/min general) con trust proxy para Cloud Run.',
-    '- Validación de entradas, saneamiento SSRF en URLs externas, CORS configurable por ALLOWED_ORIGIN y hash SHA-256 local.',
-    '- Restricción detectada en entorno AI Studio: ais-pre-* antepone 302 a /__cookie_check.html -> applet-auth-bridge; usar Dockerfile en Cloud Run propio / www.lexiapy.com para acceso anónimo sin puente.',
+    '- Cookies HttpOnly firmadas (lexia_sid), contraseñas scrypt, bloqueo contra fuerza bruta (auth_rate_limits) y protección CSRF (x-lexia-csrf + validación de Origin).',
+    '- Aislamiento estricto por tenant_id: cualquier intento de enviar x-lexia-workspace-id ajeno devuelve HTTP 403 TENANT_ISOLATION_VIOLATION.',
+    '- Credenciales (SESSION_SECRET, GEMINI_API_KEY, DATABASE_URL) aisladas exclusivamente en servidor; hash SHA-256 y storage binario fuera de /public.',
     '',
     '## # Casos de Prueba',
     ...AUDIT_TEST_CASES.map(

@@ -138,8 +138,48 @@ export interface PanelStatusResponse {
   platform: string;
   backendMode?: string;
   persistenceMode?: string;
+  databasePersistent?: boolean;
+  pgvectorAvailable?: boolean;
   streamingEnabled?: boolean;
   rateLimitActive?: boolean;
+  authMode?: string;
+  productionReadiness?: {
+    readyForPublicSaas: boolean;
+    summary: string;
+  };
+  aiProviders?: {
+    activeProvider: string;
+    activeStatus: {
+      status: string;
+      provider: string;
+      configuredModel: string;
+      detail: string;
+      availableModels?: string[];
+      missingModels?: string[];
+    };
+    ollama?: {
+      status: string;
+      baseUrl?: string;
+      configuredModel: string;
+      detail: string;
+    };
+    gemini?: {
+      status: string;
+      configuredModel: string;
+      detail: string;
+    };
+    queueDepth?: number;
+    maxConcurrency?: number;
+  };
+  ocrCapabilities?: {
+    pdfNativeParser?: string;
+    tesseractCliInstalled?: boolean;
+    pdftoppmInstalled?: boolean;
+    tesseractJsBundled?: boolean;
+    offlineSpaTrainedDataPresent?: boolean;
+    ocrLangs?: string;
+    storageDir?: string;
+  };
   timestamp: string;
   modelProfiles?: Record<string, PanelModelProfileEntry>;
   integrations: Record<string, PanelIntegrationEntry>;

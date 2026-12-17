@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -9,6 +9,7 @@ import {
   FileSearch,
   Home,
   LayoutGrid,
+  Lock,
   Menu,
   Moon,
   PenTool,
@@ -182,32 +183,21 @@ export default function ExistingAppWorkspace({
   const [pendingChatQuery, setPendingChatQuery] = useState<string | null>(null);
   const [activeExpedienteId, setActiveExpedienteId] = useState<string | null>(null);
 
-  const [expedientes, setExpedientes] = useState<CaseRecord[]>(() =>
-    persistenceService.readSync('expedientes', INITIAL_EXPEDIENTES)
-  );
+  const [expedientes, setExpedientes] = useState<CaseRecord[]>([]);
+  const [clientes, setClientes] = useState<ClientRecord[]>([]);
+  const [tasks, setTasks] = useState<StudyTask[]>([]);
+  const [documents, setDocuments] = useState<StoredDocumentRecord[]>([]);
+  const [automations, setAutomations] = useState<AutomationRule[]>(INITIAL_AUTOMATIONS);
 
-  const [clientes, setClientes] = useState<ClientRecord[]>(() =>
-    persistenceService.readSync('clientes', INITIAL_CLIENTES)
-  );
-
-  const [tasks, setTasks] = useState<StudyTask[]>(() =>
-    persistenceService.readSync('tasks', INITIAL_TASKS)
-  );
-
-  const [documents, setDocuments] = useState<StoredDocumentRecord[]>(() =>
-    persistenceService.readSync('documents', [])
-  );
-
-  const [automations, setAutomations] = useState<AutomationRule[]>(() =>
-    persistenceService.readSync('automations', INITIAL_AUTOMATIONS)
-  );
+  const hydratedTenantRef = useRef<string | null>(null);
+  const currentTenantKey = currentUser?.tenantId || currentUser?.email || null;
 
   const [redactorFields, setRedactorFields] = useState<RedactorDraftFields>(() => ({
     docType: 'Demanda Laboral por Despido',
     materia: 'Laboral',
     abogado: currentUser?.nombre || '',
     matricula:
-      currentUser?.matricula && currentUser.matricula !== 'DEMO-LOCAL'
+      currentUser?.matricula && currentUser.matricula !== 'Sin matrícula registrada'
         ? currentUser.matricula
         : '',
     actor: '',
@@ -219,7 +209,32 @@ export default function ExistingAppWorkspace({
   }));
 
   useEffect(() => {
+    if (currentUser) {
+      setRedactorFields((prev) => ({
+        ...prev,
+        abogado: prev.abogado || currentUser.nombre || '',
+        matricula:
+          prev.matricula ||
+          (currentUser.matricula && currentUser.matricula !== 'Sin matrícula registrada'
+            ? currentUser.matricula
+            : ''),
+      }));
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!currentTenantKey) {
+      hydratedTenantRef.current = null;
+      setExpedientes([]);
+      setClientes([]);
+      setTasks([]);
+      setDocuments([]);
+      setAutomations(INITIAL_AUTOMATIONS);
+      return;
+    }
+
     let active = true;
+    hydratedTenantRef.current = null;
     void Promise.all([
       persistenceService.hydrate<CaseRecord[]>('expedientes'),
       persistenceService.hydrate<ClientRecord[]>('clientes'),
@@ -228,36 +243,53 @@ export default function ExistingAppWorkspace({
       persistenceService.hydrate<AutomationRule[]>('automations'),
     ]).then(([remExp, remCli, remTsk, remDocs, remAuto]) => {
       if (!active) return;
-      if (Array.isArray(remExp)) setExpedientes(remExp);
-      if (Array.isArray(remCli)) setClientes(remCli);
-      if (Array.isArray(remTsk)) setTasks(remTsk);
-      if (Array.isArray(remDocs)) setDocuments(remDocs);
-      if (Array.isArray(remAuto)) setAutomations(remAuto);
+      setExpedientes(Array.isArray(remExp) ? remExp : []);
+      setClientes(Array.isArray(remCli) ? remCli : []);
+      setTasks(Array.isArray(remTsk) ? remTsk : []);
+      setDocuments(Array.isArray(remDocs) ? remDocs : []);
+      setAutomations(Array.isArray(remAuto) ? remAuto : INITIAL_AUTOMATIONS);
+      hydratedTenantRef.current = currentTenantKey;
     });
     return () => {
       active = false;
     };
-  }, [currentUser?.email]);
+  }, [currentTenantKey]);
 
   useEffect(() => {
-    persistenceService.write('expedientes', expedientes);
-  }, [expedientes]);
+    if (currentTenantKey && hydratedTenantRef.current === currentTenantKey) {
+      void persistenceService.write('expedientes', expedientes);
+    }
+  }, [expedientes, currentTenantKey]);
 
   useEffect(() => {
-    persistenceService.write('clientes', clientes);
-  }, [clientes]);
+    if (currentTenantKey && hydratedTenantRef.current === currentTenantKey) {
+      void persistenceService.write('clientes', clientes);
+    }
+  }, [clientes, currentTenantKey]);
 
   useEffect(() => {
-    persistenceService.write('tasks', tasks);
-  }, [tasks]);
+    if (currentTenantKey && hydratedTenantRef.current === currentTenantKey) {
+      void persistenceService.write('tasks', tasks);
+    }
+  }, [tasks, currentTenantKey]);
 
   useEffect(() => {
-    persistenceService.write('documents', documents);
-  }, [documents]);
+    if (currentTenantKey && hydratedTenantRef.current === currentTenantKey) {
+      void persistenceService.write('documents', documents);
+    }
+  }, [documents, currentTenantKey]);
 
   useEffect(() => {
-    persistenceService.write('automations', automations);
-  }, [automations]);
+    if (currentTenantKey && hydratedTenantRef.current === currentTenantKey) {
+      void persistenceService.write('automations', automations);
+    }
+  }, [automations, currentTenantKey]);
+
+  const handleLoadDemoFixtures = () => {
+    setExpedientes((prev) => (prev.length === 0 ? INITIAL_EXPEDIENTES : prev));
+    setClientes((prev) => (prev.length === 0 ? INITIAL_CLIENTES : prev));
+    setTasks((prev) => (prev.length === 0 ? INITIAL_TASKS : prev));
+  };
 
   const openChatWithQuery = (query: string, targetMateria?: string) => {
     if (targetMateria) setMateria(targetMateria);
@@ -367,8 +399,8 @@ export default function ExistingAppWorkspace({
                 className="hidden sm:inline-flex h-10 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs font-medium text-[var(--text)] items-center gap-1.5 hover:border-[var(--border-2)] transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <UserCheck className="w-3.5 h-3.5 lex-gold-text" aria-hidden="true" />
-                <span className="max-w-[115px] truncate">
-                  {currentUser ? currentUser.nombre : 'Perfil local'}
+                <span className="max-w-[145px] truncate">
+                  {currentUser ? currentUser.nombre : 'Iniciar Sesión'}
                 </span>
               </button>
             )}
@@ -454,7 +486,7 @@ export default function ExistingAppWorkspace({
                   className="w-full px-3 min-h-[42px] rounded-xl border border-[var(--border)] text-xs font-medium flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <UserCheck className="w-3.5 h-3.5 lex-gold-text" />
-                  <span>{currentUser ? currentUser.nombre : 'Perfil local'}</span>
+                  <span>{currentUser ? currentUser.nombre : 'Iniciar Sesión'}</span>
                 </button>
               )}
               <PWAInstallModal />
@@ -500,6 +532,38 @@ export default function ExistingAppWorkspace({
 
         {/* Main Content Viewport */}
         <main className="flex-1 min-w-0 space-y-8 pb-6">
+          {!currentUser &&
+            (activeSection === 'chat' ||
+              activeSection === 'documentos' ||
+              activeSection === 'redactor' ||
+              activeSection === 'expedientes' ||
+              activeSection === 'agentes') && (
+              <div className="lex-card rounded-[24px] p-5 border border-[#D6B25E]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-[#0B1020] text-[#E7C878] flex items-center justify-center shrink-0">
+                    <Lock className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--text)]">
+                      Sesión autenticada requerida para operar este módulo
+                    </div>
+                    <p className="text-xs text-[var(--text-2)] mt-0.5 leading-relaxed">
+                      Para proteger el aislamiento multi-tenant de tus expedientes, documentos OCR y consultas IA, inicia sesión o registra tu estudio jurídico.
+                    </p>
+                  </div>
+                </div>
+                {onOpenAuthModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenAuthModal}
+                    className="px-4 py-2.5 min-h-[40px] rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold hover:opacity-90 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Iniciar Sesión / Crear Estudio
+                  </button>
+                )}
+              </div>
+            )}
+
           {activeSection === 'dashboard' && (
             <div className="space-y-8">
               {/* 1. Hero + Capacidades Centrales */}
@@ -522,10 +586,17 @@ export default function ExistingAppWorkspace({
                       Espacio Operativo Activo
                     </p>
                     <h2 className="font-serif-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text)] mt-1">
-                      Resumen del Despacho{currentUser?.nombre ? ` · ${currentUser.nombre}` : ''}
+                      Resumen del Despacho
+                      {currentUser?.tenantName
+                        ? ` · ${currentUser.tenantName}`
+                        : currentUser?.nombre
+                          ? ` · ${currentUser.nombre}`
+                          : ''}
                     </h2>
                     <p className="text-xs sm:text-sm text-[var(--text-2)] mt-1 tabular-nums">
-                      {expedientes.length} expedientes activos · {documents.length} documentos locales · herramientas jurídicas listas.
+                      {currentUser
+                        ? `${expedientes.length} expedientes registrados · ${documents.length} documentos en carpeta · herramientas jurídicas listas.`
+                        : 'Inicia sesión o registra tu estudio para almacenar expedientes reales, documentos OCR e historial aislado.'}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2 self-start md:self-auto">
@@ -622,37 +693,77 @@ export default function ExistingAppWorkspace({
                       </button>
                     </div>
                     <div className="divide-y divide-[var(--border)]">
-                      {expedientes.slice(0, 4).map((exp) => (
-                        <div
-                          key={exp.id}
-                          className="p-4 flex flex-wrap items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-mono-tech text-xs font-semibold lex-gold-text">
-                                {exp.expediente}
-                              </span>
-                              <span className="text-xs font-semibold text-[var(--text)] truncate">
-                                {exp.caratula}
-                              </span>
-                            </div>
-                            <div className="text-xs text-[var(--text-3)] mt-0.5 truncate">
-                              {exp.juzgado} · {exp.fuero} · {exp.estado}
-                            </div>
+                      {expedientes.length === 0 ? (
+                        <div className="p-6 text-xs text-[var(--text-2)] space-y-3">
+                          <p>
+                            {currentUser
+                              ? 'Tu estudio aún no tiene expedientes cargados.'
+                              : 'Inicia sesión para gestionar los expedientes privados de tu estudio.'}
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {currentUser ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => navigateTo('expedientes')}
+                                  className="px-3.5 py-2 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold cursor-pointer"
+                                >
+                                  Crear primer expediente
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleLoadDemoFixtures}
+                                  className="px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--text)] cursor-pointer"
+                                >
+                                  Cargar ejemplos demostrativos
+                                </button>
+                              </>
+                            ) : (
+                              onOpenAuthModal && (
+                                <button
+                                  type="button"
+                                  onClick={onOpenAuthModal}
+                                  className="px-3.5 py-2 rounded-xl bg-[#0B1020] dark:bg-[#D6B25E] text-white dark:text-[#05070F] text-xs font-semibold cursor-pointer"
+                                >
+                                  Iniciar Sesión / Crear Estudio →
+                                </button>
+                              )
+                            )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveExpedienteId(exp.id);
-                              setMateria(exp.fuero);
-                              navigateTo('chat');
-                            }}
-                            className="px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs font-semibold text-[var(--text)] hover:border-[#2F5FFF] dark:hover:border-[#D6B25E] transition cursor-pointer"
-                          >
-                            Abrir en Chat →
-                          </button>
                         </div>
-                      ))}
+                      ) : (
+                        expedientes.slice(0, 4).map((exp) => (
+                          <div
+                            key={exp.id}
+                            className="p-4 flex flex-wrap items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono-tech text-xs font-semibold lex-gold-text">
+                                  {exp.expediente}
+                                </span>
+                                <span className="text-xs font-semibold text-[var(--text)] truncate">
+                                  {exp.caratula}
+                                </span>
+                              </div>
+                              <div className="text-xs text-[var(--text-3)] mt-0.5 truncate">
+                                {exp.juzgado} · {exp.fuero} · {exp.estado}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveExpedienteId(exp.id);
+                                setMateria(exp.fuero);
+                                navigateTo('chat');
+                              }}
+                              className="px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs font-semibold text-[var(--text)] hover:border-[#2F5FFF] dark:hover:border-[#D6B25E] transition cursor-pointer"
+                            >
+                              Abrir en Chat →
+                            </button>
+                          </div>
+                        ))
+                      )}
                     </div>
                   </div>
 
@@ -671,25 +782,33 @@ export default function ExistingAppWorkspace({
                         </button>
                       </div>
                       <div className="space-y-2">
-                        {tasks.slice(0, 4).map((t) => (
-                          <div
-                            key={t.id}
-                            className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs"
-                          >
-                            <div
-                              className={
-                                t.completada
-                                  ? 'line-through text-[var(--text-3)]'
-                                  : 'font-medium text-[var(--text)]'
-                              }
-                            >
-                              {t.titulo}
-                            </div>
-                            <div className="text-[11px] text-[var(--text-3)] mt-0.5">
-                              {t.expedienteRef} · Vence: {t.vencimiento}
-                            </div>
+                        {tasks.length === 0 ? (
+                          <div className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-3)]">
+                            {currentUser
+                              ? 'Sin diligencias pendientes registradas en este estudio.'
+                              : 'Inicia sesión para ver y asignar tareas del estudio.'}
                           </div>
-                        ))}
+                        ) : (
+                          tasks.slice(0, 4).map((t) => (
+                            <div
+                              key={t.id}
+                              className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs"
+                            >
+                              <div
+                                className={
+                                  t.completada
+                                    ? 'line-through text-[var(--text-3)]'
+                                    : 'font-medium text-[var(--text)]'
+                                }
+                              >
+                                {t.titulo}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-3)] mt-0.5">
+                                {t.expedienteRef} · Vence: {t.vencimiento}
+                              </div>
+                            </div>
+                          ))
+                        )}
                       </div>
                     </div>
                   </div>
@@ -773,6 +892,7 @@ export default function ExistingAppWorkspace({
 
           {activeSection === 'chat' && (
             <ChatJuridicoView
+              tenantKey={currentTenantKey}
               materia={materia}
               onChangeMateria={setMateria}
               expedientes={expedientes}
@@ -828,6 +948,7 @@ export default function ExistingAppWorkspace({
               tasks={tasks}
               onSaveTasks={setTasks}
               onAddTasksBatch={(newTasks) => setTasks((prev) => [...newTasks, ...prev])}
+              onLoadDemoFixtures={currentUser ? handleLoadDemoFixtures : undefined}
               onOpenCaseInChat={(exp) => {
                 setActiveExpedienteId(exp.id);
                 setMateria(exp.fuero);
@@ -899,6 +1020,7 @@ export default function ExistingAppWorkspace({
               currentUser={currentUser}
               onOpenAuthModal={onOpenAuthModal || (() => {})}
               onLogout={onLogout || (() => {})}
+              workspaceRecords={{ expedientes, clientes, tasks, documents, automations, theme }}
               onNavigateSection={navigateTo}
               onBackToHome={() => navigateTo('dashboard')}
             />

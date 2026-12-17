@@ -1,11 +1,14 @@
 // server.ts
+import crypto6 from "crypto";
 import express from "express";
+import cookieParser from "cookie-parser";
 import http from "http";
+import fs2 from "fs";
 import { createServer as createViteServer } from "vite";
-import path from "path";
+import path2 from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
-import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import { z } from "zod";
 
 // src/data/normativeIndex.ts
 var CODIGOS_PARAGUAY = [
@@ -582,7 +585,7 @@ var AGENT_CATALOG_54 = [
     uiModule: "Investigaci\xF3n y Salas CSJ",
     paraguayProfile: "PY-9",
     requiresHumanApproval: false,
-    externalDependency: "FIRECRAWL_API_KEY / MCP_SERVER_URL para consulta en vivo csj.gov.py/jurisprudencia",
+    externalDependency: "Importaci\xF3n manual o consulta oficial en csj.gov.py/jurisprudencia/",
     description: "Detecta A. y S. / A.I., distingue efecto inter partes y remite a base oficial CSJ cuando falta texto literal."
   },
   {
@@ -679,8 +682,8 @@ var AGENT_CATALOG_54 = [
     uiModule: "Centro Multiagente > Novedades PY",
     paraguayProfile: "PY-10",
     requiresHumanApproval: false,
-    externalDependency: "FIRECRAWL_API_KEY / MCP_SERVER_URL para monitoreo autom\xE1tico diario de Gaceta Oficial y BACN",
-    description: "Monitorea novedades normativas PY (incl. verificaci\xF3n de Ley 7593/2025, Ley 7021/22 y Acordadas CSJ)."
+    externalDependency: "Importaci\xF3n de publicaciones oficiales BACN / Gaceta Oficial PY (POST /api/normative/import)",
+    description: "Monitorea novedades normativas PY mediante fuentes curadas e importaci\xF3n oficial verificable."
   },
   // GRUPO 2: Documentos, OCR y Evidencia (10 agentes)
   {
@@ -1115,8 +1118,8 @@ var AGENT_CATALOG_54 = [
     uiModule: "ConfiguracionView \xB7 Contacto Tiempo Real",
     paraguayProfile: "PY-1..PY-8",
     requiresHumanApproval: false,
-    externalDependency: "SUPABASE_URL y SUPABASE_ANON_KEY para sincronizaci\xF3n multi-dispositivo en la nube",
-    description: "Sincroniza estado del workspace con Supabase cuando est\xE1 configurado o mantiene respaldo JSON port\xE1til."
+    externalDependency: "DATABASE_URL (PostgreSQL multi-tenant) para sincronizaci\xF3n persistente entre dispositivos",
+    description: "Sincroniza estado del workspace con PostgreSQL multi-tenant o mantiene respaldo JSON port\xE1til."
   },
   {
     order: 38,
@@ -1409,70 +1412,2416 @@ function detectParaguayProfiles(materia, text) {
   }
   return matched.length > 0 ? matched.slice(0, 3) : [PARAGUAY_PROFILES[0]];
 }
+function resolveAgentContract(agent) {
+  if (agent.implementationMode === "deterministic-rule") {
+    return {
+      expectedInput: "Par\xE1metros estructurados del caso, fecha o buffer binario SHA-256.",
+      expectedOutput: "C\xE1lculo determin\xEDstico auditable o huella/validaci\xF3n estructural exacta.",
+      sharedService: "server/ocrService.ts \xB7 CalculadoraPlazos2026 \xB7 server/orchestrator.ts",
+      requiresAiDaemon: false
+    };
+  }
+  if (agent.implementationMode === "workflow-human-gate") {
+    return {
+      expectedInput: "Evento de dominio, tenantId autenticado o decisi\xF3n humana con matr\xEDcula.",
+      expectedOutput: "Registro inmutable en bit\xE1cora o transici\xF3n de compuerta #157 en DB.",
+      sharedService: "server/auditAndStore.ts \xB7 server/auth.ts \xB7 server/db.ts",
+      requiresAiDaemon: false
+    };
+  }
+  if (agent.implementationMode === "external-pending") {
+    return {
+      expectedInput: "Identificador registral / judicial y credenciales institucionales autorizadas.",
+      expectedOutput: "Bloqueo transparente mientras no exista acceso/conector oficial autorizado.",
+      sharedService: "server/knowledgeService.ts (registro manual de fuentes)",
+      requiresAiDaemon: false
+    };
+  }
+  if (agent.implementationMode === "hybrid-service") {
+    return {
+      expectedInput: "Consulta jur\xEDdica, documento PDF/imagen o registro de expediente aislado.",
+      expectedOutput: "Contexto RAG/OCR/reglas locales + enriquecimiento opcional v\xEDa AIProvider.",
+      sharedService: "server/orchestrator.ts \xB7 server/knowledgeService.ts \xB7 server/ocrService.ts",
+      requiresAiDaemon: false
+    };
+  }
+  return {
+    expectedInput: "Consulta jur\xEDdica estructurada, historial de chat o texto contractual/procesal.",
+    expectedOutput: "An\xE1lisis jur\xEDdico JSON/SSE generado por AIProvider (Ollama local o Gemini opcional).",
+    sharedService: "server/aiProvider.ts \xB7 server/orchestrator.ts",
+    requiresAiDaemon: true
+  };
+}
+function getVerifiedAgentCatalog(options) {
+  const aiHealthy = Boolean(options?.aiHealthy);
+  const dbPersistent = Boolean(options?.dbPersistent);
+  return AGENT_CATALOG_54.map((agent) => {
+    const contract = resolveAgentContract(agent);
+    let verificationState = "en_pruebas";
+    if (agent.status === "Pendiente de conector externo" || agent.implementationMode === "external-pending") {
+      verificationState = "bloqueado_por_dependencia";
+    } else if (agent.status === "Parcialmente operativo") {
+      verificationState = agent.catalogId === "#119" && dbPersistent ? "operativo_verificado" : "parcial";
+    } else if (!contract.requiresAiDaemon) {
+      verificationState = "operativo_verificado";
+    } else {
+      verificationState = aiHealthy ? "operativo_verificado" : "bloqueado_por_dependencia";
+    }
+    return {
+      ...agent,
+      ...contract,
+      verificationState
+    };
+  });
+}
+function getAgentsVerificationSummary(options) {
+  const catalog = getVerifiedAgentCatalog(options);
+  return {
+    totalCatalogAgents: catalog.length,
+    verifiedOperationalCount: catalog.filter((a) => a.verificationState === "operativo_verificado").length,
+    partialCount: catalog.filter((a) => a.verificationState === "parcial").length,
+    testingCount: catalog.filter((a) => a.verificationState === "en_pruebas").length,
+    blockedByDependencyCount: catalog.filter(
+      (a) => a.verificationState === "bloqueado_por_dependencia"
+    ).length,
+    notRequiredCount: catalog.filter((a) => a.verificationState === "no_requerido").length,
+    operationalCount: catalog.filter((a) => a.status === "Operativo").length,
+    externalPendingCount: catalog.filter(
+      (a) => a.status === "Pendiente de conector externo"
+    ).length,
+    certificationNotice: 'El cat\xE1logo contempla 54 roles especializados; no se declaran "54 agentes certificados en producci\xF3n". Cada estado refleja verificaci\xF3n real y dependencias activas (IA local Ollama/Gemini, PostgreSQL, OCR o conectores externos).'
+  };
+}
+
+// server/auth.ts
+import crypto2 from "crypto";
+
+// server/db.ts
+import crypto from "crypto";
+import { Pool } from "pg";
+function isDevMemoryFallbackAllowed() {
+  if (process.env.DATABASE_URL?.trim()) return false;
+  if (process.env.ALLOW_INSECURE_DEV_STORE === "true") return true;
+  return process.env.NODE_ENV !== "production";
+}
+function getPersistenceBackendMode() {
+  if (process.env.DATABASE_URL?.trim()) return "postgresql";
+  if (isDevMemoryFallbackAllowed()) return "dev-memory-non-persistent";
+  return "unconfigured";
+}
+function createEmptyMemoryStore() {
+  return {
+    tenants: /* @__PURE__ */ new Map(),
+    users: /* @__PURE__ */ new Map(),
+    usersByEmail: /* @__PURE__ */ new Map(),
+    memberships: [],
+    sessions: /* @__PURE__ */ new Map(),
+    sessionsByTokenHash: /* @__PURE__ */ new Map(),
+    authRateLimits: /* @__PURE__ */ new Map(),
+    workspaceRecords: /* @__PURE__ */ new Map(),
+    privateDocuments: /* @__PURE__ */ new Map(),
+    documentPages: [],
+    documentChunks: [],
+    ingestionJobs: /* @__PURE__ */ new Map(),
+    auditTrail: [],
+    humanReviews: /* @__PURE__ */ new Map(),
+    breachIncidents: [],
+    aiExecutions: [],
+    normativeSources: /* @__PURE__ */ new Map(),
+    normativeArticles: []
+  };
+}
+var mem = createEmptyMemoryStore();
+var poolInstance = null;
+function getPgPool() {
+  const connStr = process.env.DATABASE_URL?.trim();
+  if (!connStr) return null;
+  if (!poolInstance) {
+    poolInstance = new Pool({
+      connectionString: connStr,
+      max: Number(process.env.PG_POOL_MAX) || 15,
+      idleTimeoutMillis: 3e4,
+      connectionTimeoutMillis: 5e3,
+      ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : void 0
+    });
+  }
+  return poolInstance;
+}
+async function withTenantClient(tenantId, fn) {
+  const pool = getPgPool();
+  if (!pool) {
+    throw new Error("DATABASE_URL no configurada.");
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+    const out = await fn(client);
+    await client.query("COMMIT");
+    return out;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {
+    });
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+function assertStoreAvailable() {
+  const pool = getPgPool();
+  if (pool) return "pg";
+  if (isDevMemoryFallbackAllowed()) return "mem";
+  throw new Error("DATABASE_NOT_CONFIGURED: PostgreSQL (DATABASE_URL) no est\xE1 configurada en producci\xF3n.");
+}
+var db = {
+  resetMemoryStoreForTests() {
+    mem = createEmptyMemoryStore();
+  },
+  async checkHealth() {
+    const mode = getPersistenceBackendMode();
+    if (mode === "postgresql") {
+      const pool = getPgPool();
+      const t0 = Date.now();
+      try {
+        await pool.query("SELECT 1");
+        let pgvectorAvailable = false;
+        try {
+          const ext = await pool.query(
+            "SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'vector') AS exists"
+          );
+          pgvectorAvailable = Boolean(ext.rows[0]?.exists);
+        } catch {
+          pgvectorAvailable = false;
+        }
+        return {
+          ok: true,
+          mode: "postgresql",
+          persistent: true,
+          pgvectorAvailable,
+          latencyMs: Date.now() - t0
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          mode: "postgresql",
+          persistent: true,
+          pgvectorAvailable: false,
+          latencyMs: Date.now() - t0,
+          error: err instanceof Error ? err.message : "Error conectando a PostgreSQL."
+        };
+      }
+    }
+    if (mode === "dev-memory-non-persistent") {
+      return {
+        ok: true,
+        mode: "dev-memory-non-persistent",
+        persistent: false,
+        pgvectorAvailable: false,
+        warning: "Almacenamiento temporal en memoria para desarrollo/pruebas sin PostgreSQL. Los datos se pierden al reiniciar."
+      };
+    }
+    return {
+      ok: false,
+      mode: "unconfigured",
+      persistent: false,
+      pgvectorAvailable: false,
+      error: "DATABASE_URL no configurada en entorno de producci\xF3n."
+    };
+  },
+  // --- Auth: Users, Tenants, Memberships, Sessions ---
+  async findUserByEmail(email) {
+    const normalized = email.trim().toLowerCase();
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      const id = mem.usersByEmail.get(normalized);
+      return id ? mem.users.get(id) || null : null;
+    }
+    const pool = getPgPool();
+    const res = await pool.query(
+      "SELECT id, email, full_name, matricula, password_hash, is_active, created_at, updated_at FROM users WHERE email = $1 LIMIT 1",
+      [normalized]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      email: row.email,
+      fullName: row.full_name,
+      matricula: row.matricula,
+      passwordHash: row.password_hash,
+      isActive: row.is_active,
+      createdAt: new Date(row.created_at).toISOString(),
+      updatedAt: new Date(row.updated_at).toISOString()
+    };
+  },
+  async findUserById(userId) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      return mem.users.get(userId) || null;
+    }
+    const pool = getPgPool();
+    const res = await pool.query(
+      "SELECT id, email, full_name, matricula, password_hash, is_active, created_at, updated_at FROM users WHERE id = $1 LIMIT 1",
+      [userId]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      email: row.email,
+      fullName: row.full_name,
+      matricula: row.matricula,
+      passwordHash: row.password_hash,
+      isActive: row.is_active,
+      createdAt: new Date(row.created_at).toISOString(),
+      updatedAt: new Date(row.updated_at).toISOString()
+    };
+  },
+  async createUserWithTenant(params) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const normalizedEmail = params.email.trim().toLowerCase();
+    const userId = crypto.randomUUID();
+    const tenantId = crypto.randomUUID();
+    const membershipId = crypto.randomUUID();
+    const baseSlug = params.organizationName.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 40) || "estudio";
+    const slug = `${baseSlug}-${tenantId.slice(0, 8)}`;
+    const user = {
+      id: userId,
+      email: normalizedEmail,
+      fullName: params.fullName.trim(),
+      matricula: (params.matricula || "").trim(),
+      passwordHash: params.passwordHash,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now
+    };
+    const tenant = {
+      id: tenantId,
+      name: params.organizationName.trim(),
+      slug,
+      plan: "free_selfhost",
+      createdAt: now
+    };
+    const membership = {
+      id: membershipId,
+      userId,
+      tenantId,
+      role: params.role || "owner",
+      createdAt: now
+    };
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      if (mem.usersByEmail.has(normalizedEmail)) {
+        throw new Error("EMAIL_ALREADY_EXISTS");
+      }
+      mem.users.set(userId, user);
+      mem.usersByEmail.set(normalizedEmail, userId);
+      mem.tenants.set(tenantId, tenant);
+      mem.memberships.push(membership);
+      return { user, tenant, membership };
+    }
+    const pool = getPgPool();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "INSERT INTO users (id, email, full_name, matricula, password_hash, is_active, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        [user.id, user.email, user.fullName, user.matricula, user.passwordHash, true, now, now]
+      );
+      await client.query(
+        "INSERT INTO tenants (id, name, slug, plan, created_at) VALUES ($1, $2, $3, $4, $5)",
+        [tenant.id, tenant.name, tenant.slug, tenant.plan, now]
+      );
+      await client.query(
+        "INSERT INTO memberships (id, user_id, tenant_id, role, created_at) VALUES ($1, $2, $3, $4, $5)",
+        [membership.id, user.id, tenant.id, membership.role, now]
+      );
+      await client.query("COMMIT");
+      return { user, tenant, membership };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {
+      });
+      if (typeof err === "object" && err !== null && err.code === "23505") {
+        throw new Error("EMAIL_ALREADY_EXISTS");
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
+  async createUserInExistingTenant(params) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const normalizedEmail = params.email.trim().toLowerCase();
+    const userId = crypto.randomUUID();
+    const membershipId = crypto.randomUUID();
+    const user = {
+      id: userId,
+      email: normalizedEmail,
+      fullName: params.fullName.trim(),
+      matricula: (params.matricula || "").trim(),
+      passwordHash: params.passwordHash,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now
+    };
+    const membership = {
+      id: membershipId,
+      userId,
+      tenantId: params.tenantId,
+      role: params.role,
+      createdAt: now
+    };
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      if (mem.usersByEmail.has(normalizedEmail)) throw new Error("EMAIL_ALREADY_EXISTS");
+      if (!mem.tenants.has(params.tenantId)) throw new Error("TENANT_NOT_FOUND");
+      mem.users.set(userId, user);
+      mem.usersByEmail.set(normalizedEmail, userId);
+      mem.memberships.push(membership);
+      return { user, membership };
+    }
+    const pool = getPgPool();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "INSERT INTO users (id, email, full_name, matricula, password_hash, is_active, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        [user.id, user.email, user.fullName, user.matricula, user.passwordHash, true, now, now]
+      );
+      await client.query(
+        "INSERT INTO memberships (id, user_id, tenant_id, role, created_at) VALUES ($1, $2, $3, $4, $5)",
+        [membership.id, user.id, params.tenantId, membership.role, now]
+      );
+      await client.query("COMMIT");
+      return { user, membership };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {
+      });
+      if (typeof err === "object" && err !== null && err.code === "23505") {
+        throw new Error("EMAIL_ALREADY_EXISTS");
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
+  async getPrimaryMembershipForUser(userId) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      const m = mem.memberships.find((row) => row.userId === userId);
+      if (!m) return null;
+      const t = mem.tenants.get(m.tenantId);
+      return t ? { membership: m, tenant: t } : null;
+    }
+    const pool = getPgPool();
+    const res = await pool.query(
+      `SELECT m.id AS m_id, m.user_id, m.tenant_id, m.role, m.created_at AS m_created_at,
+              t.name AS t_name, t.slug AS t_slug, t.plan AS t_plan, t.created_at AS t_created_at
+       FROM memberships m
+       JOIN tenants t ON t.id = m.tenant_id
+       WHERE m.user_id = $1
+       ORDER BY m.created_at ASC LIMIT 1`,
+      [userId]
+    );
+    const r = res.rows[0];
+    if (!r) return null;
+    return {
+      membership: {
+        id: r.m_id,
+        userId: r.user_id,
+        tenantId: r.tenant_id,
+        role: r.role,
+        createdAt: new Date(r.m_created_at).toISOString()
+      },
+      tenant: {
+        id: r.tenant_id,
+        name: r.t_name,
+        slug: r.t_slug,
+        plan: r.t_plan,
+        createdAt: new Date(r.t_created_at).toISOString()
+      }
+    };
+  },
+  async listTenantMembers(tenantId) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      return mem.memberships.filter((m) => m.tenantId === tenantId).map((m) => {
+        const u = mem.users.get(m.userId);
+        return {
+          userId: m.userId,
+          email: u?.email || "",
+          fullName: u?.fullName || "",
+          matricula: u?.matricula || "",
+          role: m.role,
+          createdAt: m.createdAt
+        };
+      });
+    }
+    const pool = getPgPool();
+    const res = await pool.query(
+      `SELECT u.id, u.email, u.full_name, u.matricula, m.role, m.created_at
+       FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE m.tenant_id = $1 ORDER BY m.created_at ASC`,
+      [tenantId]
+    );
+    return res.rows.map((r) => ({
+      userId: r.id,
+      email: r.email,
+      fullName: r.full_name,
+      matricula: r.matricula,
+      role: r.role,
+      createdAt: new Date(r.created_at).toISOString()
+    }));
+  },
+  async createSession(params) {
+    const session = {
+      id: crypto.randomUUID(),
+      tokenHash: params.tokenHash,
+      userId: params.userId,
+      tenantId: params.tenantId,
+      csrfToken: params.csrfToken,
+      ipAddress: params.ipAddress,
+      userAgent: params.userAgent,
+      expiresAt: params.expiresAt,
+      revokedAt: null,
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.sessions.set(session.id, session);
+      mem.sessionsByTokenHash.set(session.tokenHash, session.id);
+      return session;
+    }
+    const pool = getPgPool();
+    await pool.query(
+      `INSERT INTO sessions (id, token_hash, user_id, tenant_id, csrf_token, ip_address, user_agent, expires_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        session.id,
+        session.tokenHash,
+        session.userId,
+        session.tenantId,
+        session.csrfToken,
+        session.ipAddress || null,
+        session.userAgent || null,
+        session.expiresAt,
+        session.createdAt
+      ]
+    );
+    return session;
+  },
+  async findActiveSessionByTokenHash(tokenHash) {
+    const kind = assertStoreAvailable();
+    const nowMs = Date.now();
+    if (kind === "mem") {
+      const sid = mem.sessionsByTokenHash.get(tokenHash);
+      if (!sid) return null;
+      const session = mem.sessions.get(sid);
+      if (!session || session.revokedAt || new Date(session.expiresAt).getTime() <= nowMs) {
+        return null;
+      }
+      const user = mem.users.get(session.userId);
+      const tenant = mem.tenants.get(session.tenantId);
+      const membership = mem.memberships.find(
+        (m) => m.userId === session.userId && m.tenantId === session.tenantId
+      );
+      if (!user || !user.isActive || !tenant || !membership) return null;
+      return { session, user, tenant, role: membership.role };
+    }
+    const pool = getPgPool();
+    const res = await pool.query(
+      `SELECT s.id AS s_id, s.token_hash, s.user_id, s.tenant_id, s.csrf_token, s.expires_at, s.revoked_at, s.created_at AS s_created_at,
+              u.email, u.full_name, u.matricula, u.password_hash, u.is_active, u.created_at AS u_created_at, u.updated_at AS u_updated_at,
+              t.name AS t_name, t.slug AS t_slug, t.plan AS t_plan, t.created_at AS t_created_at,
+              m.role
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       JOIN tenants t ON t.id = s.tenant_id
+       JOIN memberships m ON m.user_id = s.user_id AND m.tenant_id = s.tenant_id
+       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW() AND u.is_active = TRUE
+       LIMIT 1`,
+      [tokenHash]
+    );
+    const r = res.rows[0];
+    if (!r) return null;
+    return {
+      session: {
+        id: r.s_id,
+        tokenHash: r.token_hash,
+        userId: r.user_id,
+        tenantId: r.tenant_id,
+        csrfToken: r.csrf_token,
+        expiresAt: new Date(r.expires_at).toISOString(),
+        revokedAt: null,
+        createdAt: new Date(r.s_created_at).toISOString()
+      },
+      user: {
+        id: r.user_id,
+        email: r.email,
+        fullName: r.full_name,
+        matricula: r.matricula,
+        passwordHash: r.password_hash,
+        isActive: r.is_active,
+        createdAt: new Date(r.u_created_at).toISOString(),
+        updatedAt: new Date(r.u_updated_at).toISOString()
+      },
+      tenant: {
+        id: r.tenant_id,
+        name: r.t_name,
+        slug: r.t_slug,
+        plan: r.t_plan,
+        createdAt: new Date(r.t_created_at).toISOString()
+      },
+      role: r.role
+    };
+  },
+  async revokeSessionByTokenHash(tokenHash) {
+    const kind = assertStoreAvailable();
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    if (kind === "mem") {
+      const sid = mem.sessionsByTokenHash.get(tokenHash);
+      if (sid) {
+        const s = mem.sessions.get(sid);
+        if (s) s.revokedAt = now;
+      }
+      return;
+    }
+    const pool = getPgPool();
+    await pool.query("UPDATE sessions SET revoked_at = NOW() WHERE token_hash = $1", [tokenHash]);
+  },
+  async checkAndIncrementAuthAttempt(scopeKey, maxAttempts = 8, windowMs = 15 * 6e4, lockMs = 15 * 6e4) {
+    const kind = assertStoreAvailable();
+    const now = Date.now();
+    if (kind === "mem") {
+      const row = mem.authRateLimits.get(scopeKey);
+      if (row?.lockedUntil && new Date(row.lockedUntil).getTime() > now) {
+        return {
+          allowed: false,
+          retryAfterSeconds: Math.max(1, Math.ceil((new Date(row.lockedUntil).getTime() - now) / 1e3))
+        };
+      }
+      const freshWindow2 = !row || now - new Date(row.windowStartedAt).getTime() > windowMs;
+      const attemptCount2 = freshWindow2 ? 1 : row.attemptCount + 1;
+      const lockedUntil2 = attemptCount2 >= maxAttempts ? new Date(now + lockMs).toISOString() : null;
+      mem.authRateLimits.set(scopeKey, {
+        scopeKey,
+        attemptCount: attemptCount2,
+        windowStartedAt: freshWindow2 ? new Date(now).toISOString() : row.windowStartedAt,
+        lockedUntil: lockedUntil2
+      });
+      if (lockedUntil2) {
+        return { allowed: false, retryAfterSeconds: Math.ceil(lockMs / 1e3) };
+      }
+      return { allowed: true };
+    }
+    const pool = getPgPool();
+    const existing = await pool.query(
+      "SELECT attempt_count, window_started_at, locked_until FROM auth_rate_limits WHERE scope_key = $1",
+      [scopeKey]
+    );
+    const r = existing.rows[0];
+    if (r?.locked_until && new Date(r.locked_until).getTime() > now) {
+      return {
+        allowed: false,
+        retryAfterSeconds: Math.max(1, Math.ceil((new Date(r.locked_until).getTime() - now) / 1e3))
+      };
+    }
+    const freshWindow = !r || now - new Date(r.window_started_at).getTime() > windowMs;
+    const attemptCount = freshWindow ? 1 : Number(r.attempt_count) + 1;
+    const lockedUntil = attemptCount >= maxAttempts ? new Date(now + lockMs).toISOString() : null;
+    await pool.query(
+      `INSERT INTO auth_rate_limits (scope_key, attempt_count, window_started_at, locked_until)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (scope_key) DO UPDATE SET
+         attempt_count = EXCLUDED.attempt_count,
+         window_started_at = EXCLUDED.window_started_at,
+         locked_until = EXCLUDED.locked_until`,
+      [scopeKey, attemptCount, freshWindow ? new Date(now).toISOString() : r.window_started_at, lockedUntil]
+    );
+    if (lockedUntil) {
+      return { allowed: false, retryAfterSeconds: Math.ceil(lockMs / 1e3) };
+    }
+    return { allowed: true };
+  },
+  async clearAuthAttempts(scopeKey) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.authRateLimits.delete(scopeKey);
+      return;
+    }
+    const pool = getPgPool();
+    await pool.query("DELETE FROM auth_rate_limits WHERE scope_key = $1", [scopeKey]);
+  },
+  // --- Workspace State Records (strictly scoped by tenantId) ---
+  async getWorkspaceRecord(tenantId, recordKey) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      const hit = mem.workspaceRecords.get(`${tenantId}:${recordKey}`);
+      return hit ? { data: hit.payload, updatedAt: hit.updatedAt } : { data: null, updatedAt: null };
+    }
+    return withTenantClient(tenantId, async (client) => {
+      const res = await client.query(
+        "SELECT payload, updated_at FROM workspace_records WHERE tenant_id = $1 AND record_key = $2 LIMIT 1",
+        [tenantId, recordKey]
+      );
+      const row = res.rows[0];
+      return row ? { data: row.payload, updatedAt: new Date(row.updated_at).toISOString() } : { data: null, updatedAt: null };
+    });
+  },
+  async upsertWorkspaceRecord(tenantId, recordKey, payload) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.workspaceRecords.set(`${tenantId}:${recordKey}`, { payload, updatedAt: now });
+      return;
+    }
+    await withTenantClient(tenantId, async (client) => {
+      await client.query(
+        `INSERT INTO workspace_records (id, tenant_id, record_key, payload, updated_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5)
+         ON CONFLICT (tenant_id, record_key) DO UPDATE SET
+           payload = EXCLUDED.payload,
+           updated_at = EXCLUDED.updated_at`,
+        [crypto.randomUUID(), tenantId, recordKey, JSON.stringify(payload ?? null), now]
+      );
+      if (recordKey === "expedientes" && Array.isArray(payload)) {
+        await client.query("DELETE FROM cases WHERE tenant_id = $1", [tenantId]);
+        for (const item of payload.slice(0, 200)) {
+          if (item && typeof item === "object") {
+            const c = item;
+            await client.query(
+              `INSERT INTO cases (id, tenant_id, expediente_code, caratula, juzgado, fuero, estado, notas_memoria, updated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+              [
+                String(c.id || crypto.randomUUID()),
+                tenantId,
+                String(c.expediente || "S/N").slice(0, 120),
+                String(c.caratula || "Sin car\xE1tula").slice(0, 300),
+                String(c.juzgado || "").slice(0, 200),
+                String(c.fuero || "Civil").slice(0, 80),
+                String(c.estado || "En tr\xE1mite").slice(0, 80),
+                String(c.notasMemoria || "").slice(0, 5e3),
+                now
+              ]
+            );
+          }
+        }
+      } else if (recordKey === "clientes" && Array.isArray(payload)) {
+        await client.query("DELETE FROM clients WHERE tenant_id = $1", [tenantId]);
+        for (const item of payload.slice(0, 200)) {
+          if (item && typeof item === "object") {
+            const c = item;
+            await client.query(
+              `INSERT INTO clients (id, tenant_id, nombre, tipo, documento, contacto, area, estado)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+              [
+                String(c.id || crypto.randomUUID()),
+                tenantId,
+                String(c.nombre || "Cliente").slice(0, 200),
+                String(c.tipo || "Persona F\xEDsica").slice(0, 60),
+                String(c.documento || "").slice(0, 80),
+                String(c.contacto || "").slice(0, 120),
+                String(c.area || "Civil").slice(0, 80),
+                String(c.estado || "Activo").slice(0, 60)
+              ]
+            );
+          }
+        }
+      } else if (recordKey === "tasks" && Array.isArray(payload)) {
+        await client.query("DELETE FROM tasks WHERE tenant_id = $1", [tenantId]);
+        for (const item of payload.slice(0, 300)) {
+          if (item && typeof item === "object") {
+            const t = item;
+            await client.query(
+              `INSERT INTO tasks (id, tenant_id, expediente_ref, titulo, vencimiento, completada)
+               VALUES ($1, $2, $3, $4, $5, $6)`,
+              [
+                String(t.id || crypto.randomUUID()),
+                tenantId,
+                String(t.expedienteRef || "").slice(0, 120),
+                String(t.titulo || "Tarea").slice(0, 300),
+                String(t.vencimiento || "").slice(0, 60),
+                Boolean(t.completada)
+              ]
+            );
+          }
+        }
+      }
+    });
+  },
+  async deleteWorkspaceRecord(tenantId, recordKey) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      return mem.workspaceRecords.delete(`${tenantId}:${recordKey}`);
+    }
+    return withTenantClient(tenantId, async (client) => {
+      const res = await client.query(
+        "DELETE FROM workspace_records WHERE tenant_id = $1 AND record_key = $2",
+        [tenantId, recordKey]
+      );
+      return (res.rowCount || 0) > 0;
+    });
+  },
+  // --- Private Documents, Pages, Chunks & Ingestion Jobs ---
+  async upsertPrivateDocumentWithChunks(params) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.privateDocuments.set(params.document.docId, params.document);
+      mem.documentPages = mem.documentPages.filter(
+        (p) => !(p.tenantId === params.document.tenantId && p.documentId === params.document.docId)
+      );
+      mem.documentPages.push(...params.pages);
+      mem.documentChunks = mem.documentChunks.filter(
+        (c) => !(c.tenantId === params.document.tenantId && c.docId === params.document.docId)
+      );
+      mem.documentChunks.push(...params.chunks);
+      return;
+    }
+    await withTenantClient(params.document.tenantId, async (client) => {
+      await client.query("DELETE FROM document_chunks WHERE tenant_id = $1 AND document_id = $2", [
+        params.document.tenantId,
+        params.document.docId
+      ]);
+      await client.query("DELETE FROM document_pages WHERE tenant_id = $1 AND document_id = $2", [
+        params.document.tenantId,
+        params.document.docId
+      ]);
+      await client.query(
+        `INSERT INTO private_documents (id, tenant_id, doc_name, doc_type, expediente_ref, mime_type, byte_size, storage_key, sha256, summary, ocr_method, ocr_confidence, page_count, chunk_count, char_count, indexed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+         ON CONFLICT (id) DO UPDATE SET
+           doc_name = EXCLUDED.doc_name,
+           doc_type = EXCLUDED.doc_type,
+           expediente_ref = EXCLUDED.expediente_ref,
+           mime_type = EXCLUDED.mime_type,
+           byte_size = EXCLUDED.byte_size,
+           storage_key = EXCLUDED.storage_key,
+           sha256 = EXCLUDED.sha256,
+           summary = EXCLUDED.summary,
+           ocr_method = EXCLUDED.ocr_method,
+           ocr_confidence = EXCLUDED.ocr_confidence,
+           page_count = EXCLUDED.page_count,
+           chunk_count = EXCLUDED.chunk_count,
+           char_count = EXCLUDED.char_count,
+           indexed_at = EXCLUDED.indexed_at`,
+        [
+          params.document.docId,
+          params.document.tenantId,
+          params.document.docName,
+          params.document.docType,
+          params.document.expedienteRef,
+          params.document.mimeType,
+          params.document.byteSize,
+          params.document.storageKey || null,
+          params.document.sha256 || null,
+          params.document.summary || null,
+          params.document.ocrMethod,
+          params.document.ocrConfidence ?? null,
+          params.document.pageCount,
+          params.document.chunkCount,
+          params.document.charCount,
+          params.document.indexedAt
+        ]
+      );
+      for (const page of params.pages) {
+        await client.query(
+          `INSERT INTO document_pages (id, tenant_id, document_id, page_number, extraction_method, confidence, text_content)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            page.id,
+            page.tenantId,
+            page.documentId,
+            page.pageNumber,
+            page.extractionMethod,
+            page.confidence ?? null,
+            page.textContent
+          ]
+        );
+      }
+      for (const chunk of params.chunks) {
+        await client.query(
+          `INSERT INTO document_chunks (id, tenant_id, document_id, doc_name, doc_type, expediente_ref, page_estimate, chunk_index, text_content, sha256, embedding_json, indexed_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)`,
+          [
+            chunk.chunkId,
+            chunk.tenantId,
+            chunk.docId,
+            chunk.docName,
+            chunk.docType,
+            chunk.expedienteRef,
+            chunk.pageEstimate,
+            chunk.chunkIndex,
+            chunk.text,
+            chunk.sha256 || null,
+            chunk.embedding ? JSON.stringify(chunk.embedding) : null,
+            chunk.indexedAt
+          ]
+        );
+      }
+    });
+  },
+  async listPrivateDocuments(tenantId) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      return Array.from(mem.privateDocuments.values()).filter((d) => d.tenantId === tenantId).sort((a, b) => b.indexedAt.localeCompare(a.indexedAt));
+    }
+    return withTenantClient(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT id, tenant_id, doc_name, doc_type, expediente_ref, mime_type, byte_size, storage_key, sha256, summary, ocr_method, ocr_confidence, page_count, chunk_count, char_count, indexed_at
+         FROM private_documents WHERE tenant_id = $1 ORDER BY indexed_at DESC`,
+        [tenantId]
+      );
+      return res.rows.map((r) => ({
+        docId: r.id,
+        tenantId: r.tenant_id,
+        docName: r.doc_name,
+        docType: r.doc_type,
+        expedienteRef: r.expediente_ref,
+        mimeType: r.mime_type,
+        byteSize: Number(r.byte_size),
+        storageKey: r.storage_key,
+        sha256: r.sha256,
+        summary: r.summary,
+        ocrMethod: r.ocr_method,
+        ocrConfidence: r.ocr_confidence !== null ? Number(r.ocr_confidence) : null,
+        pageCount: Number(r.page_count),
+        chunkCount: Number(r.chunk_count),
+        charCount: Number(r.char_count),
+        indexedAt: new Date(r.indexed_at).toISOString()
+      }));
+    });
+  },
+  async getPrivateDocumentById(tenantId, docId) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      const d = mem.privateDocuments.get(docId);
+      return d && d.tenantId === tenantId ? d : null;
+    }
+    return withTenantClient(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT id, tenant_id, doc_name, doc_type, expediente_ref, mime_type, byte_size, storage_key, sha256, summary, ocr_method, ocr_confidence, page_count, chunk_count, char_count, indexed_at
+         FROM private_documents WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+        [tenantId, docId]
+      );
+      const r = res.rows[0];
+      if (!r) return null;
+      return {
+        docId: r.id,
+        tenantId: r.tenant_id,
+        docName: r.doc_name,
+        docType: r.doc_type,
+        expedienteRef: r.expediente_ref,
+        mimeType: r.mime_type,
+        byteSize: Number(r.byte_size),
+        storageKey: r.storage_key,
+        sha256: r.sha256,
+        summary: r.summary,
+        ocrMethod: r.ocr_method,
+        ocrConfidence: r.ocr_confidence !== null ? Number(r.ocr_confidence) : null,
+        pageCount: Number(r.page_count),
+        chunkCount: Number(r.chunk_count),
+        charCount: Number(r.char_count),
+        indexedAt: new Date(r.indexed_at).toISOString()
+      };
+    });
+  },
+  async deletePrivateDocument(tenantId, docId) {
+    const existing = await this.getPrivateDocumentById(tenantId, docId);
+    if (!existing) return null;
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.privateDocuments.delete(docId);
+      mem.documentPages = mem.documentPages.filter(
+        (p) => !(p.tenantId === tenantId && p.documentId === docId)
+      );
+      mem.documentChunks = mem.documentChunks.filter(
+        (c) => !(c.tenantId === tenantId && c.docId === docId)
+      );
+      return existing;
+    }
+    await withTenantClient(tenantId, async (client) => {
+      await client.query("DELETE FROM private_documents WHERE tenant_id = $1 AND id = $2", [
+        tenantId,
+        docId
+      ]);
+    });
+    return existing;
+  },
+  async listTenantDocumentChunks(params) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      return mem.documentChunks.filter((c) => {
+        if (c.tenantId !== params.tenantId) return false;
+        if (params.docId && c.docId !== params.docId) return false;
+        if (params.expedienteRef && params.expedienteRef.toLowerCase() !== "sin vincular" && c.expedienteRef.toLowerCase() !== params.expedienteRef.toLowerCase()) {
+          return false;
+        }
+        return true;
+      });
+    }
+    return withTenantClient(params.tenantId, async (client) => {
+      const clauses = ["tenant_id = $1"];
+      const values = [params.tenantId];
+      if (params.docId) {
+        values.push(params.docId);
+        clauses.push(`document_id = $${values.length}`);
+      }
+      if (params.expedienteRef && params.expedienteRef.toLowerCase() !== "sin vincular") {
+        values.push(params.expedienteRef.toLowerCase());
+        clauses.push(`LOWER(expediente_ref) = $${values.length}`);
+      }
+      const res = await client.query(
+        `SELECT id, tenant_id, document_id, doc_name, doc_type, expediente_ref, page_estimate, chunk_index, text_content, sha256, embedding_json, indexed_at
+         FROM document_chunks WHERE ${clauses.join(" AND ")} ORDER BY chunk_index ASC LIMIT 500`,
+        values
+      );
+      return res.rows.map((r) => ({
+        chunkId: r.id,
+        tenantId: r.tenant_id,
+        docId: r.document_id,
+        docName: r.doc_name,
+        docType: r.doc_type,
+        expedienteRef: r.expediente_ref,
+        pageEstimate: Number(r.page_estimate),
+        chunkIndex: Number(r.chunk_index),
+        text: r.text_content,
+        sha256: r.sha256,
+        embedding: Array.isArray(r.embedding_json) ? r.embedding_json : null,
+        indexedAt: new Date(r.indexed_at).toISOString()
+      }));
+    });
+  },
+  async createIngestionJob(job) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.ingestionJobs.set(job.id, job);
+      return;
+    }
+    await withTenantClient(job.tenantId, async (client) => {
+      await client.query(
+        `INSERT INTO ingestion_jobs (id, tenant_id, document_id, file_name, status, ocr_method, pages_processed, error_message, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+          job.id,
+          job.tenantId,
+          job.documentId || null,
+          job.fileName,
+          job.status,
+          job.ocrMethod || null,
+          job.pagesProcessed,
+          job.errorMessage || null,
+          job.createdAt,
+          job.updatedAt
+        ]
+      );
+    });
+  },
+  async updateIngestionJob(tenantId, jobId, patch) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      const existing = mem.ingestionJobs.get(jobId);
+      if (existing && existing.tenantId === tenantId) {
+        mem.ingestionJobs.set(jobId, { ...existing, ...patch, updatedAt: now });
+      }
+      return;
+    }
+    await withTenantClient(tenantId, async (client) => {
+      await client.query(
+        `UPDATE ingestion_jobs
+         SET status = COALESCE($3, status),
+             document_id = COALESCE($4, document_id),
+             ocr_method = COALESCE($5, ocr_method),
+             pages_processed = COALESCE($6, pages_processed),
+             error_message = COALESCE($7, error_message),
+             updated_at = $8
+         WHERE tenant_id = $1 AND id = $2`,
+        [
+          tenantId,
+          jobId,
+          patch.status ?? null,
+          patch.documentId ?? null,
+          patch.ocrMethod ?? null,
+          patch.pagesProcessed ?? null,
+          patch.errorMessage ?? null,
+          now
+        ]
+      );
+    });
+  },
+  async getIngestionJob(tenantId, jobId) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      const j = mem.ingestionJobs.get(jobId);
+      return j && j.tenantId === tenantId ? j : null;
+    }
+    return withTenantClient(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT id, tenant_id, document_id, file_name, status, ocr_method, pages_processed, error_message, created_at, updated_at
+         FROM ingestion_jobs WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+        [tenantId, jobId]
+      );
+      const r = res.rows[0];
+      if (!r) return null;
+      return {
+        id: r.id,
+        tenantId: r.tenant_id,
+        documentId: r.document_id,
+        fileName: r.file_name,
+        status: r.status,
+        ocrMethod: r.ocr_method,
+        pagesProcessed: Number(r.pages_processed),
+        errorMessage: r.error_message,
+        createdAt: new Date(r.created_at).toISOString(),
+        updatedAt: new Date(r.updated_at).toISOString()
+      };
+    });
+  },
+  // --- Audit Trail, Human Reviews, Breach Incidents, AI Executions ---
+  async insertAuditTrail(entry) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.auditTrail.unshift(entry);
+      if (mem.auditTrail.length > 500) mem.auditTrail = mem.auditTrail.slice(0, 500);
+      return;
+    }
+    await withTenantClient(entry.workspaceId, async (client) => {
+      await client.query(
+        `INSERT INTO audit_trail (id, tenant_id, actor, action, category, materia, agents_invoked, expediente_ref, sources_used, verification_status, summary, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10, $11, $12)`,
+        [
+          entry.id,
+          entry.workspaceId,
+          entry.actor,
+          entry.action,
+          entry.category,
+          entry.materia,
+          JSON.stringify(entry.agentsInvoked),
+          entry.expedienteRef || null,
+          JSON.stringify(entry.sourcesUsed),
+          entry.verificationStatus,
+          entry.summary,
+          entry.timestamp
+        ]
+      );
+    });
+  },
+  async queryAuditTrail(tenantId, filters) {
+    const limit = Math.min(200, Math.max(1, filters?.limit || 80));
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      let items = mem.auditTrail.filter((e) => e.workspaceId === tenantId);
+      if (filters?.category && filters.category !== "todas") {
+        items = items.filter((e) => e.category === filters.category);
+      }
+      if (filters?.materia && filters.materia !== "Todas") {
+        items = items.filter((e) => e.materia.toLowerCase() === filters.materia?.toLowerCase());
+      }
+      return items.slice(0, limit);
+    }
+    return withTenantClient(tenantId, async (client) => {
+      const clauses = ["tenant_id = $1"];
+      const vals = [tenantId];
+      if (filters?.category && filters.category !== "todas") {
+        vals.push(filters.category);
+        clauses.push(`category = $${vals.length}`);
+      }
+      if (filters?.materia && filters.materia !== "Todas") {
+        vals.push(filters.materia.toLowerCase());
+        clauses.push(`LOWER(materia) = $${vals.length}`);
+      }
+      vals.push(limit);
+      const res = await client.query(
+        `SELECT id, created_at, tenant_id, actor, action, category, materia, agents_invoked, expediente_ref, sources_used, verification_status, summary
+         FROM audit_trail WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC LIMIT $${vals.length}`,
+        vals
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        timestamp: new Date(r.created_at).toISOString(),
+        workspaceId: r.tenant_id,
+        actor: r.actor,
+        action: r.action,
+        category: r.category,
+        materia: r.materia,
+        agentsInvoked: Array.isArray(r.agents_invoked) ? r.agents_invoked : [],
+        expedienteRef: r.expediente_ref || void 0,
+        sourcesUsed: Array.isArray(r.sources_used) ? r.sources_used : [],
+        verificationStatus: r.verification_status,
+        summary: r.summary
+      }));
+    });
+  },
+  async insertHumanReview(item) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.humanReviews.set(item.id, item);
+      return;
+    }
+    await withTenantClient(item.workspaceId, async (client) => {
+      await client.query(
+        `INSERT INTO human_reviews (id, tenant_id, title, doc_type, materia, expediente_ref, source_agent, risk_level, content_preview, validation_warnings, status, reviewer_user_id, reviewer_name, reviewer_matricula, decision_notes, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15, $16, $17)`,
+        [
+          item.id,
+          item.workspaceId,
+          item.title,
+          item.docType,
+          item.materia,
+          item.expedienteRef || null,
+          item.sourceAgent,
+          item.riskLevel,
+          item.contentPreview,
+          JSON.stringify(item.validationWarnings),
+          item.status,
+          item.reviewerUserId || null,
+          item.reviewerName || null,
+          item.reviewerMatricula || null,
+          item.decisionNotes || null,
+          item.createdAt,
+          item.updatedAt
+        ]
+      );
+    });
+  },
+  async listHumanReviews(tenantId) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      return Array.from(mem.humanReviews.values()).filter((r) => r.workspaceId === tenantId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    }
+    return withTenantClient(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT id, tenant_id, title, doc_type, materia, expediente_ref, source_agent, risk_level, content_preview, validation_warnings, status, reviewer_user_id, reviewer_name, reviewer_matricula, decision_notes, created_at, updated_at
+         FROM human_reviews WHERE tenant_id = $1 ORDER BY updated_at DESC LIMIT 120`,
+        [tenantId]
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        workspaceId: r.tenant_id,
+        title: r.title,
+        docType: r.doc_type,
+        materia: r.materia,
+        expedienteRef: r.expediente_ref || void 0,
+        sourceAgent: r.source_agent,
+        riskLevel: r.risk_level,
+        contentPreview: r.content_preview,
+        validationWarnings: Array.isArray(r.validation_warnings) ? r.validation_warnings : [],
+        status: r.status,
+        reviewerUserId: r.reviewer_user_id || void 0,
+        reviewerName: r.reviewer_name || void 0,
+        reviewerMatricula: r.reviewer_matricula || void 0,
+        decisionNotes: r.decision_notes || void 0,
+        createdAt: new Date(r.created_at).toISOString(),
+        updatedAt: new Date(r.updated_at).toISOString()
+      }));
+    });
+  },
+  async getHumanReviewById(tenantId, id) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      const r = mem.humanReviews.get(id);
+      return r && r.workspaceId === tenantId ? r : null;
+    }
+    return withTenantClient(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT id, tenant_id, title, doc_type, materia, expediente_ref, source_agent, risk_level, content_preview, validation_warnings, status, reviewer_user_id, reviewer_name, reviewer_matricula, decision_notes, created_at, updated_at
+         FROM human_reviews WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+        [tenantId, id]
+      );
+      const r = res.rows[0];
+      if (!r) return null;
+      return {
+        id: r.id,
+        workspaceId: r.tenant_id,
+        title: r.title,
+        docType: r.doc_type,
+        materia: r.materia,
+        expedienteRef: r.expediente_ref || void 0,
+        sourceAgent: r.source_agent,
+        riskLevel: r.risk_level,
+        contentPreview: r.content_preview,
+        validationWarnings: Array.isArray(r.validation_warnings) ? r.validation_warnings : [],
+        status: r.status,
+        reviewerUserId: r.reviewer_user_id || void 0,
+        reviewerName: r.reviewer_name || void 0,
+        reviewerMatricula: r.reviewer_matricula || void 0,
+        decisionNotes: r.decision_notes || void 0,
+        createdAt: new Date(r.created_at).toISOString(),
+        updatedAt: new Date(r.updated_at).toISOString()
+      };
+    });
+  },
+  async updateHumanReviewDecision(tenantId, id, decision) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      const target = mem.humanReviews.get(id);
+      if (!target || target.workspaceId !== tenantId) return null;
+      target.status = decision.status;
+      target.reviewerUserId = decision.reviewerUserId;
+      target.reviewerName = decision.reviewerName;
+      target.reviewerMatricula = decision.reviewerMatricula;
+      target.decisionNotes = decision.decisionNotes;
+      target.updatedAt = now;
+      return target;
+    }
+    return withTenantClient(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE human_reviews
+         SET status = $3, reviewer_user_id = $4, reviewer_name = $5, reviewer_matricula = $6, decision_notes = $7, updated_at = $8
+         WHERE tenant_id = $1 AND id = $2
+         RETURNING id, tenant_id, title, doc_type, materia, expediente_ref, source_agent, risk_level, content_preview, validation_warnings, status, reviewer_user_id, reviewer_name, reviewer_matricula, decision_notes, created_at, updated_at`,
+        [
+          tenantId,
+          id,
+          decision.status,
+          decision.reviewerUserId || null,
+          decision.reviewerName,
+          decision.reviewerMatricula || null,
+          decision.decisionNotes || null,
+          now
+        ]
+      );
+      const r = res.rows[0];
+      if (!r) return null;
+      return {
+        id: r.id,
+        workspaceId: r.tenant_id,
+        title: r.title,
+        docType: r.doc_type,
+        materia: r.materia,
+        expedienteRef: r.expediente_ref || void 0,
+        sourceAgent: r.source_agent,
+        riskLevel: r.risk_level,
+        contentPreview: r.content_preview,
+        validationWarnings: Array.isArray(r.validation_warnings) ? r.validation_warnings : [],
+        status: r.status,
+        reviewerUserId: r.reviewer_user_id || void 0,
+        reviewerName: r.reviewer_name || void 0,
+        reviewerMatricula: r.reviewer_matricula || void 0,
+        decisionNotes: r.decision_notes || void 0,
+        createdAt: new Date(r.created_at).toISOString(),
+        updatedAt: new Date(r.updated_at).toISOString()
+      };
+    });
+  },
+  async insertBreachIncident(record) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.breachIncidents.unshift(record);
+      return;
+    }
+    await withTenantClient(record.workspaceId, async (client) => {
+      await client.query(
+        `INSERT INTO breach_incidents (id, tenant_id, title, severity, affected_scope, containment_actions, requires_authority_assessment, status, reported_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          record.id,
+          record.workspaceId,
+          record.title,
+          record.severity,
+          record.affectedScope,
+          record.containmentActions,
+          record.requiresAuthorityAssessment,
+          record.status,
+          record.reportedAt
+        ]
+      );
+    });
+  },
+  async listBreachIncidents(tenantId) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      return mem.breachIncidents.filter((i) => i.workspaceId === tenantId);
+    }
+    return withTenantClient(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT id, tenant_id, title, severity, affected_scope, containment_actions, requires_authority_assessment, status, reported_at
+         FROM breach_incidents WHERE tenant_id = $1 ORDER BY reported_at DESC LIMIT 100`,
+        [tenantId]
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        workspaceId: r.tenant_id,
+        title: r.title,
+        severity: r.severity,
+        affectedScope: r.affected_scope,
+        containmentActions: r.containment_actions,
+        requiresAuthorityAssessment: Boolean(r.requires_authority_assessment),
+        status: r.status,
+        reportedAt: new Date(r.reported_at).toISOString()
+      }));
+    });
+  },
+  async recordAiExecution(exec) {
+    const item = {
+      id: crypto.randomUUID(),
+      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+      ...exec
+    };
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.aiExecutions.unshift(item);
+      if (mem.aiExecutions.length > 300) mem.aiExecutions = mem.aiExecutions.slice(0, 300);
+      return;
+    }
+    const pool = getPgPool();
+    await pool.query(
+      `INSERT INTO ai_executions (id, tenant_id, provider, model, endpoint, duration_ms, status, error_code, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        item.id,
+        item.tenantId,
+        item.provider,
+        item.model,
+        item.endpoint,
+        item.durationMs,
+        item.status,
+        item.errorCode || null,
+        item.createdAt
+      ]
+    );
+  },
+  // --- Official Normative Registry & Articles ---
+  async insertNormativeSourceWithArticles(params) {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      mem.normativeSources.set(params.source.id, params.source);
+      mem.normativeArticles = mem.normativeArticles.filter((a) => a.sourceId !== params.source.id);
+      mem.normativeArticles.push(...params.articles);
+      return;
+    }
+    const pool = getPgPool();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO normative_sources (id, source_name, url, jurisdiction, doc_type, published_at, consulted_at, version, sha256, verification_status, summary, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         ON CONFLICT (id) DO UPDATE SET
+           consulted_at = EXCLUDED.consulted_at,
+           version = EXCLUDED.version,
+           sha256 = EXCLUDED.sha256,
+           verification_status = EXCLUDED.verification_status,
+           summary = EXCLUDED.summary`,
+        [
+          params.source.id,
+          params.source.sourceName,
+          params.source.url,
+          params.source.jurisdiction,
+          params.source.docType,
+          params.source.publishedAt || null,
+          params.source.consultedAt,
+          params.source.version,
+          params.source.sha256 || null,
+          params.source.verificationStatus,
+          params.source.summary,
+          params.source.createdAt
+        ]
+      );
+      await client.query("DELETE FROM normative_articles WHERE source_id = $1", [params.source.id]);
+      for (const art of params.articles) {
+        await client.query(
+          `INSERT INTO normative_articles (id, source_id, ley, numero, titulo, estado, contenido, url, embedding_json, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)`,
+          [
+            art.id,
+            art.sourceId,
+            art.ley,
+            art.numero,
+            art.titulo,
+            art.estado,
+            art.contenido,
+            art.url,
+            art.embedding ? JSON.stringify(art.embedding) : null,
+            art.createdAt
+          ]
+        );
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {
+      });
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
+  async listNormativeSources() {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      return Array.from(mem.normativeSources.values()).sort(
+        (a, b) => b.consultedAt.localeCompare(a.consultedAt)
+      );
+    }
+    const pool = getPgPool();
+    const res = await pool.query(
+      "SELECT id, source_name, url, jurisdiction, doc_type, published_at, consulted_at, version, sha256, verification_status, summary, created_at FROM normative_sources ORDER BY consulted_at DESC LIMIT 200"
+    );
+    return res.rows.map((r) => ({
+      id: r.id,
+      sourceName: r.source_name,
+      url: r.url,
+      jurisdiction: r.jurisdiction,
+      docType: r.doc_type,
+      publishedAt: r.published_at,
+      consultedAt: new Date(r.consulted_at).toISOString(),
+      version: r.version,
+      sha256: r.sha256,
+      verificationStatus: r.verification_status,
+      summary: r.summary,
+      createdAt: new Date(r.created_at).toISOString()
+    }));
+  },
+  async listNormativeArticles() {
+    const kind = assertStoreAvailable();
+    if (kind === "mem") {
+      return mem.normativeArticles;
+    }
+    const pool = getPgPool();
+    const res = await pool.query(
+      "SELECT id, source_id, ley, numero, titulo, estado, contenido, url, embedding_json, created_at FROM normative_articles ORDER BY created_at DESC LIMIT 500"
+    );
+    return res.rows.map((r) => ({
+      id: r.id,
+      sourceId: r.source_id,
+      ley: r.ley,
+      numero: r.numero,
+      titulo: r.titulo,
+      estado: r.estado,
+      contenido: r.contenido,
+      url: r.url,
+      embedding: Array.isArray(r.embedding_json) ? r.embedding_json : null,
+      createdAt: new Date(r.created_at).toISOString()
+    }));
+  }
+};
+
+// server/auth.ts
+var SESSION_COOKIE_NAME = "lexia_sid";
+var SESSION_TTL_HOURS = Math.max(1, Number(process.env.SESSION_TTL_HOURS) || 24);
+var runtimeRandomSecret = crypto2.randomBytes(32).toString("hex");
+function getSessionSecret() {
+  return process.env.SESSION_SECRET?.trim() || runtimeRandomSecret;
+}
+function isSessionSecretConfigured() {
+  return Boolean(process.env.SESSION_SECRET?.trim() && process.env.SESSION_SECRET.trim().length >= 24);
+}
+async function hashPassword(password) {
+  const salt = crypto2.randomBytes(16).toString("hex");
+  const derived = await new Promise((resolve, reject) => {
+    crypto2.scrypt(password, salt, 64, { N: 16384, r: 8, p: 1 }, (err, key) => {
+      if (err) reject(err);
+      else resolve(key);
+    });
+  });
+  return `scrypt:16384:8:1:${salt}:${derived.toString("hex")}`;
+}
+var DUMMY_HASH_SALT = "00112233445566778899aabbccddeeff";
+var DUMMY_HASH_HEX = crypto2.scryptSync("dummy-verification-timing-pad", DUMMY_HASH_SALT, 64).toString("hex");
+async function verifyPassword(password, storedHash) {
+  const parts = storedHash.split(":");
+  if (parts.length !== 6 || parts[0] !== "scrypt") {
+    return false;
+  }
+  const N = Number(parts[1]) || 16384;
+  const r = Number(parts[2]) || 8;
+  const p = Number(parts[3]) || 1;
+  const salt = parts[4];
+  const expectedBuf = Buffer.from(parts[5], "hex");
+  const derived = await new Promise((resolve, reject) => {
+    crypto2.scrypt(password, salt, expectedBuf.length, { N, r, p }, (err, key) => {
+      if (err) reject(err);
+      else resolve(key);
+    });
+  });
+  return crypto2.timingSafeEqual(derived, expectedBuf);
+}
+async function verifyDummyPasswordTiming(password) {
+  await verifyPassword(password, `scrypt:16384:8:1:${DUMMY_HASH_SALT}:${DUMMY_HASH_HEX}`);
+}
+function hashSessionToken(rawToken) {
+  return crypto2.createHmac("sha256", getSessionSecret()).update(rawToken).digest("hex");
+}
+function extractRawSessionToken(req) {
+  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME];
+  if (typeof cookieToken === "string" && cookieToken.trim().length >= 32) {
+    return cookieToken.trim();
+  }
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer.length >= 32) return bearer;
+  }
+  return null;
+}
+function resolveCookieOptions(req) {
+  const forwardedProto = String(req.headers["x-forwarded-proto"] || "").toLowerCase();
+  const isHttps = req.secure || forwardedProto.includes("https");
+  const override = process.env.SESSION_COOKIE_SAMESITE?.trim().toLowerCase();
+  const sameSite = override === "none" || override === "lax" || override === "strict" ? override : isHttps ? "none" : "lax";
+  const secure = sameSite === "none" ? true : isHttps;
+  return {
+    httpOnly: true,
+    secure,
+    sameSite,
+    path: "/",
+    maxAge: SESSION_TTL_HOURS * 60 * 60 * 1e3
+  };
+}
+async function issueUserSession(req, res, params) {
+  const rawToken = crypto2.randomBytes(32).toString("hex");
+  const tokenHash = hashSessionToken(rawToken);
+  const csrfToken = crypto2.randomBytes(24).toString("hex");
+  const expiresAt = new Date(Date.now() + SESSION_TTL_HOURS * 60 * 60 * 1e3).toISOString();
+  await db.createSession({
+    tokenHash,
+    userId: params.userId,
+    tenantId: params.tenantId,
+    csrfToken,
+    ipAddress: req.ip || req.socket.remoteAddress || void 0,
+    userAgent: String(req.headers["user-agent"] || "").slice(0, 220),
+    expiresAt
+  });
+  res.cookie(SESSION_COOKIE_NAME, rawToken, resolveCookieOptions(req));
+  return { rawToken, csrfToken, expiresAt };
+}
+function clearUserSessionCookie(req, res) {
+  const opts = resolveCookieOptions(req);
+  res.clearCookie(SESSION_COOKIE_NAME, {
+    httpOnly: opts.httpOnly,
+    secure: opts.secure,
+    sameSite: opts.sameSite,
+    path: "/"
+  });
+}
+async function attachOptionalAuth(req, _res, next) {
+  try {
+    const rawToken = extractRawSessionToken(req);
+    if (!rawToken) {
+      req.auth = null;
+      return next();
+    }
+    const tokenHash = hashSessionToken(rawToken);
+    const resolved = await db.findActiveSessionByTokenHash(tokenHash);
+    req.auth = resolved ? {
+      session: resolved.session,
+      user: resolved.user,
+      tenant: resolved.tenant,
+      role: resolved.role
+    } : null;
+    return next();
+  } catch {
+    req.auth = null;
+    return next();
+  }
+}
+function timingSafeStringMatch(a, b) {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto2.timingSafeEqual(bufA, bufB);
+}
+function validateOriginHeader(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  try {
+    const originUrl = new URL(origin);
+    if (host && originUrl.host.toLowerCase() === host.toLowerCase()) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  const allowedRaw = process.env.ALLOWED_ORIGIN?.trim();
+  if (!allowedRaw) return false;
+  const allowedList = allowedRaw.split(",").map((s) => s.trim()).filter(Boolean);
+  return allowedList.includes(origin);
+}
+function requireAuth(req, res, next) {
+  if (!req.auth) {
+    return res.status(401).json({
+      error: "Autenticaci\xF3n requerida. Inicia sesi\xF3n con una cuenta v\xE1lida para acceder al espacio jur\xEDdico.",
+      code: "AUTHENTICATION_REQUIRED"
+    });
+  }
+  const claimedHeader = String(req.headers["x-lexia-workspace-id"] || "").trim();
+  if (claimedHeader && claimedHeader !== "default" && claimedHeader !== req.auth.tenant.id) {
+    return res.status(403).json({
+      error: "Acceso denegado: el identificador de espacio de trabajo solicitado no pertenece a la sesi\xF3n autenticada.",
+      code: "TENANT_ISOLATION_VIOLATION"
+    });
+  }
+  return next();
+}
+function csrfGuard(req, res, next) {
+  const method = req.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+    return next();
+  }
+  if (!req.auth) {
+    return res.status(401).json({
+      error: "Sesi\xF3n autenticada requerida.",
+      code: "AUTHENTICATION_REQUIRED"
+    });
+  }
+  if (!validateOriginHeader(req)) {
+    return res.status(403).json({
+      error: "Origen de solicitud no autorizado por pol\xEDtica CSRF.",
+      code: "CSRF_ORIGIN_REJECTED"
+    });
+  }
+  const csrfHeader = String(req.headers["x-lexia-csrf"] || "").trim();
+  if (!csrfHeader || !timingSafeStringMatch(csrfHeader, req.auth.session.csrfToken)) {
+    return res.status(403).json({
+      error: "Token CSRF inv\xE1lido o ausente (x-lexia-csrf). Recarga tu sesi\xF3n e intenta nuevamente.",
+      code: "CSRF_TOKEN_INVALID"
+    });
+  }
+  return next();
+}
+function requireRole(allowedRoles) {
+  return (req, res, next) => {
+    if (!req.auth) {
+      return res.status(401).json({
+        error: "Autenticaci\xF3n requerida.",
+        code: "AUTHENTICATION_REQUIRED"
+      });
+    }
+    if (!allowedRoles.includes(req.auth.role)) {
+      return res.status(403).json({
+        error: `Permiso insuficiente para esta acci\xF3n. Rol actual: ${req.auth.role}.`,
+        code: "FORBIDDEN_ROLE"
+      });
+    }
+    return next();
+  };
+}
+function serializePublicSession(auth) {
+  return {
+    authenticated: true,
+    user: {
+      id: auth.user.id,
+      email: auth.user.email,
+      nombre: auth.user.fullName,
+      matricula: auth.user.matricula || "Sin matr\xEDcula registrada",
+      role: auth.role
+    },
+    tenant: {
+      id: auth.tenant.id,
+      name: auth.tenant.name,
+      slug: auth.tenant.slug,
+      plan: auth.tenant.plan
+    },
+    csrfToken: auth.session.csrfToken,
+    expiresAt: auth.session.expiresAt
+  };
+}
+
+// server/aiProvider.ts
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+var AIProviderUnavailableError = class extends Error {
+  constructor(message, code = "AI_PROVIDER_UNAVAILABLE", provider = "none", statusCode = 503) {
+    super(message);
+    this.name = "AIProviderUnavailableError";
+    this.code = code;
+    this.provider = provider;
+    this.statusCode = statusCode;
+  }
+};
+var BoundedSemaphore = class {
+  constructor(maxConcurrency) {
+    this.maxConcurrency = maxConcurrency;
+    this.active = 0;
+    this.queue = [];
+  }
+  async run(fn) {
+    if (this.active >= this.maxConcurrency) {
+      await new Promise((resolve) => this.queue.push(resolve));
+    }
+    this.active += 1;
+    try {
+      return await fn();
+    } finally {
+      this.active -= 1;
+      const next = this.queue.shift();
+      if (next) next();
+    }
+  }
+  getQueueDepth() {
+    return this.queue.length;
+  }
+};
+function getConcurrencyLimit() {
+  const n = Number(process.env.AI_MAX_CONCURRENCY);
+  return Number.isFinite(n) && n >= 1 && n <= 32 ? Math.floor(n) : 3;
+}
+function getAiTimeoutMs() {
+  const n = Number(process.env.AI_TIMEOUT_MS);
+  return Number.isFinite(n) && n >= 2e3 && n <= 18e4 ? Math.floor(n) : 45e3;
+}
+var aiSemaphore = new BoundedSemaphore(getConcurrencyLimit());
+function getAiQueueDepth() {
+  return aiSemaphore.getQueueDepth();
+}
+function sanitizeOllamaBaseUrl(raw) {
+  const candidate = (raw || "http://127.0.0.1:11434").trim().replace(/\/+$/, "");
+  const parsed = new URL(candidate);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("OLLAMA_BASE_URL debe usar protocolo http:// o https://");
+  }
+  return parsed.toString().replace(/\/+$/, "");
+}
+function extractJsonObject(raw) {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) return trimmed;
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced?.[1]) return fenced[1].trim();
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
+}
+function combineSignals(timeoutMs, externalSignal) {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!externalSignal) return timeoutSignal;
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([externalSignal, timeoutSignal]);
+  }
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  externalSignal.addEventListener("abort", onAbort, { once: true });
+  timeoutSignal.addEventListener("abort", onAbort, { once: true });
+  return controller.signal;
+}
+var OllamaProvider = class {
+  constructor() {
+    this.id = "ollama";
+  }
+  getConfig() {
+    const baseUrl = sanitizeOllamaBaseUrl(process.env.OLLAMA_BASE_URL);
+    const defaultModel = (process.env.OLLAMA_MODEL || "qwen2.5:7b-instruct").trim();
+    const researchModel = (process.env.OLLAMA_RESEARCH_MODEL || defaultModel).trim();
+    const embedModel = (process.env.OLLAMA_EMBED_MODEL || "nomic-embed-text").trim();
+    return { baseUrl, defaultModel, researchModel, embedModel };
+  }
+  pickModel(mode) {
+    const cfg = this.getConfig();
+    return mode === "Research" ? cfg.researchModel : cfg.defaultModel;
+  }
+  formatMessages(params) {
+    const msgs = [
+      { role: "system", content: params.systemInstruction }
+    ];
+    if (params.messages && params.messages.length > 0) {
+      for (const m of params.messages) {
+        msgs.push({
+          role: m.role === "ai" || m.role === "assistant" ? "assistant" : "user",
+          content: m.text.slice(0, 12e3)
+        });
+      }
+    } else if (params.prompt) {
+      msgs.push({ role: "user", content: params.prompt.slice(0, 22e3) });
+    }
+    return msgs;
+  }
+  async checkHealth() {
+    const cfg = this.getConfig();
+    const externalBlocked = process.env.AI_DISABLE_EXTERNAL === "true";
+    try {
+      const res = await fetch(`${cfg.baseUrl}/api/tags`, {
+        signal: AbortSignal.timeout(2500)
+      });
+      if (!res.ok) {
+        return {
+          status: "unreachable",
+          provider: "ollama",
+          baseUrl: cfg.baseUrl,
+          configuredModel: cfg.defaultModel,
+          researchModel: cfg.researchModel,
+          embedModel: cfg.embedModel,
+          availableModels: [],
+          missingModels: [cfg.defaultModel],
+          externalBlocked,
+          detail: `Ollama respondi\xF3 HTTP ${res.status} en ${cfg.baseUrl}/api/tags.`
+        };
+      }
+      const data = await res.json();
+      const availableModels = (data.models || []).map((m) => m.name || m.model || "").filter(Boolean);
+      const hasModel = (target) => availableModels.some((m) => m === target || m.startsWith(`${target.split(":")[0]}:`));
+      const missingModels = [];
+      if (!hasModel(cfg.defaultModel)) missingModels.push(cfg.defaultModel);
+      return {
+        status: missingModels.length > 0 ? "model_missing" : "ok",
+        provider: "ollama",
+        baseUrl: cfg.baseUrl,
+        configuredModel: cfg.defaultModel,
+        researchModel: cfg.researchModel,
+        embedModel: cfg.embedModel,
+        availableModels,
+        missingModels,
+        externalBlocked,
+        detail: missingModels.length > 0 ? `Ollama activo en ${cfg.baseUrl}, pero falta descargar el modelo ${missingModels.join(", ")} (ollama pull ${cfg.defaultModel}).` : `Ollama local operativo en ${cfg.baseUrl} con ${availableModels.length} modelo(s) disponibles.`
+      };
+    } catch (err) {
+      return {
+        status: "unreachable",
+        provider: "ollama",
+        baseUrl: cfg.baseUrl,
+        configuredModel: cfg.defaultModel,
+        researchModel: cfg.researchModel,
+        embedModel: cfg.embedModel,
+        availableModels: [],
+        missingModels: [cfg.defaultModel],
+        externalBlocked,
+        detail: `No se pudo conectar con Ollama en ${cfg.baseUrl}: ${err instanceof Error ? err.message : "conexi\xF3n rechazada"}.`
+      };
+    }
+  }
+  async generateText(params) {
+    const cfg = this.getConfig();
+    const model = this.pickModel(params.mode);
+    const messages = this.formatMessages(params);
+    const t0 = Date.now();
+    return aiSemaphore.run(async () => {
+      const execute = async () => {
+        const res = await fetch(`${cfg.baseUrl}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model,
+            messages,
+            stream: false,
+            options: {
+              temperature: params.temperature ?? (params.mode === "Fast" ? 0.15 : 0.2)
+            }
+          }),
+          signal: combineSignals(getAiTimeoutMs(), params.signal)
+        });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          if (res.status === 404) {
+            throw new AIProviderUnavailableError(
+              `Modelo Ollama "${model}" no instalado en ${cfg.baseUrl}. Ejecuta: ollama pull ${model}`,
+              "OLLAMA_MODEL_MISSING",
+              "ollama",
+              503
+            );
+          }
+          throw new AIProviderUnavailableError(
+            `Error de Ollama (${res.status}): ${errText.slice(0, 180)}`,
+            "AI_PROVIDER_ERROR",
+            "ollama",
+            503
+          );
+        }
+        const json = await res.json();
+        return (json.message?.content || json.response || "").trim();
+      };
+      try {
+        let text;
+        try {
+          text = await execute();
+        } catch (err) {
+          if (err instanceof AIProviderUnavailableError && err.code === "OLLAMA_MODEL_MISSING") {
+            throw err;
+          }
+          if (params.signal?.aborted) throw err;
+          await new Promise((r) => setTimeout(r, 350));
+          text = await execute();
+        }
+        await db.recordAiExecution({
+          tenantId: params.tenantId ?? null,
+          provider: "ollama",
+          model,
+          endpoint: params.endpoint || "generateText",
+          durationMs: Date.now() - t0,
+          status: "ok"
+        }).catch(() => {
+        });
+        return { text, modelUsed: model, provider: "ollama" };
+      } catch (err) {
+        const code = err instanceof AIProviderUnavailableError ? err.code : "OLLAMA_UNREACHABLE";
+        await db.recordAiExecution({
+          tenantId: params.tenantId ?? null,
+          provider: "ollama",
+          model,
+          endpoint: params.endpoint || "generateText",
+          durationMs: Date.now() - t0,
+          status: "error",
+          errorCode: code
+        }).catch(() => {
+        });
+        if (err instanceof AIProviderUnavailableError) throw err;
+        throw new AIProviderUnavailableError(
+          `El servicio Ollama local no est\xE1 disponible en ${cfg.baseUrl}. Verifica que Ollama est\xE9 iniciado y que el modelo ${model} est\xE9 descargado.`,
+          "AI_PROVIDER_UNAVAILABLE",
+          "ollama",
+          503
+        );
+      }
+    });
+  }
+  async generateJson(params) {
+    const cfg = this.getConfig();
+    const model = this.pickModel(params.mode);
+    const schemaHint = params.schema ? `
+
+Responde \xDANICAMENTE con un objeto JSON v\xE1lido que respete este esquema:
+${JSON.stringify(params.schema)}` : "\n\nResponde \xDANICAMENTE con un objeto JSON v\xE1lido.";
+    const messages = this.formatMessages({
+      ...params,
+      systemInstruction: `${params.systemInstruction}${schemaHint}`
+    });
+    const t0 = Date.now();
+    return aiSemaphore.run(async () => {
+      try {
+        const res = await fetch(`${cfg.baseUrl}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model,
+            messages,
+            stream: false,
+            format: params.schema || "json",
+            options: { temperature: 0.1 }
+          }),
+          signal: combineSignals(getAiTimeoutMs(), params.signal)
+        });
+        if (!res.ok) {
+          throw new AIProviderUnavailableError(
+            `Ollama JSON HTTP ${res.status} en ${cfg.baseUrl}.`,
+            res.status === 404 ? "OLLAMA_MODEL_MISSING" : "AI_PROVIDER_UNAVAILABLE",
+            "ollama",
+            503
+          );
+        }
+        const json = await res.json();
+        const raw = extractJsonObject(json.message?.content || json.response || "{}");
+        const data = JSON.parse(raw);
+        await db.recordAiExecution({
+          tenantId: params.tenantId ?? null,
+          provider: "ollama",
+          model,
+          endpoint: params.endpoint || "generateJson",
+          durationMs: Date.now() - t0,
+          status: "ok"
+        }).catch(() => {
+        });
+        return { data, modelUsed: model, provider: "ollama" };
+      } catch (err) {
+        await db.recordAiExecution({
+          tenantId: params.tenantId ?? null,
+          provider: "ollama",
+          model,
+          endpoint: params.endpoint || "generateJson",
+          durationMs: Date.now() - t0,
+          status: "error",
+          errorCode: err instanceof AIProviderUnavailableError ? err.code : "OLLAMA_JSON_ERROR"
+        }).catch(() => {
+        });
+        if (err instanceof AIProviderUnavailableError) throw err;
+        throw new AIProviderUnavailableError(
+          `No se pudo obtener respuesta JSON v\xE1lida desde Ollama (${cfg.baseUrl}).`,
+          "AI_PROVIDER_UNAVAILABLE",
+          "ollama",
+          503
+        );
+      }
+    });
+  }
+  async *streamChat(params) {
+    const cfg = this.getConfig();
+    const model = this.pickModel(params.mode);
+    const messages = this.formatMessages(params);
+    const t0 = Date.now();
+    const res = await fetch(`${cfg.baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        messages,
+        stream: true,
+        options: {
+          temperature: params.temperature ?? (params.mode === "Fast" ? 0.15 : 0.2)
+        }
+      }),
+      signal: combineSignals(getAiTimeoutMs(), params.signal)
+    }).catch(() => {
+      throw new AIProviderUnavailableError(
+        `No se pudo iniciar streaming con Ollama en ${cfg.baseUrl}.`,
+        "AI_PROVIDER_UNAVAILABLE",
+        "ollama",
+        503
+      );
+    });
+    if (!res.ok || !res.body) {
+      throw new AIProviderUnavailableError(
+        res.status === 404 ? `Modelo Ollama "${model}" no encontrado. Ejecuta: ollama pull ${model}` : `Ollama devolvi\xF3 estado HTTP ${res.status}.`,
+        res.status === 404 ? "OLLAMA_MODEL_MISSING" : "AI_PROVIDER_UNAVAILABLE",
+        "ollama",
+        503
+      );
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (true) {
+        if (params.signal?.aborted) break;
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          const clean = line.trim();
+          if (!clean) continue;
+          try {
+            const parsed = JSON.parse(clean);
+            const delta = parsed.message?.content || parsed.response || "";
+            if (delta) {
+              yield { delta, modelUsed: model, provider: "ollama" };
+            }
+          } catch {
+          }
+        }
+      }
+      await db.recordAiExecution({
+        tenantId: params.tenantId ?? null,
+        provider: "ollama",
+        model,
+        endpoint: params.endpoint || "streamChat",
+        durationMs: Date.now() - t0,
+        status: "ok"
+      }).catch(() => {
+      });
+    } catch (err) {
+      await db.recordAiExecution({
+        tenantId: params.tenantId ?? null,
+        provider: "ollama",
+        model,
+        endpoint: params.endpoint || "streamChat",
+        durationMs: Date.now() - t0,
+        status: "error",
+        errorCode: "OLLAMA_STREAM_ERROR"
+      }).catch(() => {
+      });
+      throw err;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  async embed(text) {
+    const cfg = this.getConfig();
+    try {
+      const res = await fetch(`${cfg.baseUrl}/api/embeddings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: cfg.embedModel,
+          prompt: text.slice(0, 2e3)
+        }),
+        signal: AbortSignal.timeout(3e3)
+      });
+      if (!res.ok) return null;
+      const json = await res.json();
+      return Array.isArray(json.embedding) && json.embedding.length > 0 ? json.embedding : null;
+    } catch {
+      return null;
+    }
+  }
+};
+var GeminiOptionalProvider = class {
+  constructor() {
+    this.id = "gemini";
+    this.client = null;
+  }
+  getClient() {
+    if (process.env.AI_DISABLE_EXTERNAL === "true") return null;
+    const key = process.env.GEMINI_API_KEY?.trim();
+    if (!key) return null;
+    if (!this.client) {
+      this.client = new GoogleGenAI({
+        apiKey: key,
+        httpOptions: { headers: { "User-Agent": "lexiaparaguay-optional-adapter" } }
+      });
+    }
+    return this.client;
+  }
+  pickModel(mode) {
+    if (mode === "Fast") {
+      return { model: "gemini-3.5-flash-lite", thinkingLevel: null };
+    }
+    if (mode === "Research") {
+      return { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.HIGH };
+    }
+    if (mode === "Pro" || mode === "AnalisisDocumental" || mode === "RedactorForense") {
+      return { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW };
+    }
+    return { model: "gemini-3.5-flash-lite", thinkingLevel: null };
+  }
+  async checkHealth() {
+    const externalBlocked = process.env.AI_DISABLE_EXTERNAL === "true";
+    const hasKey = Boolean(process.env.GEMINI_API_KEY?.trim());
+    if (externalBlocked) {
+      return {
+        status: "disabled",
+        provider: "gemini",
+        configuredModel: "gemini-4-hydrogen",
+        availableModels: [],
+        missingModels: [],
+        externalBlocked: true,
+        detail: "Gemini externo bloqueado por pol\xEDtica de confidencialidad (AI_DISABLE_EXTERNAL=true)."
+      };
+    }
+    if (!hasKey) {
+      return {
+        status: "disabled",
+        provider: "gemini",
+        configuredModel: "gemini-4-hydrogen",
+        availableModels: [],
+        missingModels: ["GEMINI_API_KEY"],
+        externalBlocked: false,
+        detail: "GEMINI_API_KEY no configurada (proveedor externo opcional desactivado)."
+      };
+    }
+    return {
+      status: "ok",
+      provider: "gemini",
+      configuredModel: "gemini-4-hydrogen / gemini-3.5-flash-lite",
+      availableModels: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
+      missingModels: [],
+      externalBlocked: false,
+      detail: "Gemini externo opcional configurado v\xEDa GEMINI_API_KEY en servidor."
+    };
+  }
+  async generateText(params) {
+    const ai = this.getClient();
+    if (!ai) {
+      throw new AIProviderUnavailableError(
+        "El proveedor externo Gemini no est\xE1 habilitado o falta GEMINI_API_KEY.",
+        "MISSING_API_KEY",
+        "gemini",
+        503
+      );
+    }
+    const { model, thinkingLevel } = this.pickModel(params.mode);
+    const contents = params.messages && params.messages.length > 0 ? params.messages.map((m) => ({
+      role: m.role === "ai" || m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.text.slice(0, 12e3) }]
+    })) : (params.prompt || "").slice(0, 22e3);
+    const config = {
+      systemInstruction: params.systemInstruction
+    };
+    if (!thinkingLevel) {
+      config.temperature = params.temperature ?? 0.2;
+    } else {
+      config.thinkingConfig = { thinkingLevel };
+    }
+    const t0 = Date.now();
+    return aiSemaphore.run(async () => {
+      try {
+        const res = await ai.models.generateContent({ model, contents, config });
+        const text = (res.text || "").trim();
+        await db.recordAiExecution({
+          tenantId: params.tenantId ?? null,
+          provider: "gemini",
+          model,
+          endpoint: params.endpoint || "generateText",
+          durationMs: Date.now() - t0,
+          status: "ok"
+        }).catch(() => {
+        });
+        return { text, modelUsed: model, provider: "gemini" };
+      } catch (err) {
+        await db.recordAiExecution({
+          tenantId: params.tenantId ?? null,
+          provider: "gemini",
+          model,
+          endpoint: params.endpoint || "generateText",
+          durationMs: Date.now() - t0,
+          status: "error",
+          errorCode: "GEMINI_ERROR"
+        }).catch(() => {
+        });
+        throw err;
+      }
+    });
+  }
+  async generateJson(params) {
+    const ai = this.getClient();
+    if (!ai) {
+      throw new AIProviderUnavailableError(
+        "El proveedor externo Gemini no est\xE1 habilitado o falta GEMINI_API_KEY.",
+        "MISSING_API_KEY",
+        "gemini",
+        503
+      );
+    }
+    const model = "gemini-3.5-flash-lite";
+    const inputPayload = params.prompt || (params.messages?.map((m) => `${m.role}: ${m.text}`).join("\n") ?? "");
+    const t0 = Date.now();
+    return aiSemaphore.run(async () => {
+      const interaction = await ai.interactions.create({
+        model,
+        store: false,
+        system_instruction: params.systemInstruction,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        input: inputPayload,
+        generation_config: { temperature: 0.15 },
+        ...params.schema ? {
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: params.schema
+          }
+        } : {}
+      });
+      const raw = extractJsonObject(interaction.output_text || "{}");
+      const data = JSON.parse(raw);
+      await db.recordAiExecution({
+        tenantId: params.tenantId ?? null,
+        provider: "gemini",
+        model,
+        endpoint: params.endpoint || "generateJson",
+        durationMs: Date.now() - t0,
+        status: "ok"
+      }).catch(() => {
+      });
+      return { data, modelUsed: model, provider: "gemini" };
+    });
+  }
+  async *streamChat(params) {
+    const ai = this.getClient();
+    if (!ai) {
+      throw new AIProviderUnavailableError(
+        "El proveedor externo Gemini no est\xE1 habilitado o falta GEMINI_API_KEY.",
+        "MISSING_API_KEY",
+        "gemini",
+        503
+      );
+    }
+    const { model, thinkingLevel } = this.pickModel(params.mode);
+    const contents = params.messages && params.messages.length > 0 ? params.messages.map((m) => ({
+      role: m.role === "ai" || m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.text.slice(0, 12e3) }]
+    })) : (params.prompt || "").slice(0, 22e3);
+    const config = {
+      systemInstruction: params.systemInstruction
+    };
+    if (!thinkingLevel) config.temperature = params.temperature ?? 0.2;
+    else config.thinkingConfig = { thinkingLevel };
+    const t0 = Date.now();
+    const stream = await ai.models.generateContentStream({ model, contents, config });
+    for await (const chunk of stream) {
+      if (params.signal?.aborted) break;
+      const delta = chunk.text || "";
+      if (delta) {
+        yield { delta, modelUsed: model, provider: "gemini" };
+      }
+    }
+    await db.recordAiExecution({
+      tenantId: params.tenantId ?? null,
+      provider: "gemini",
+      model,
+      endpoint: params.endpoint || "streamChat",
+      durationMs: Date.now() - t0,
+      status: "ok"
+    }).catch(() => {
+    });
+  }
+  async embed(text) {
+    const ai = this.getClient();
+    if (!ai) return null;
+    try {
+      const embRes = await ai.models.embedContent({
+        model: "gemini-embedding-2",
+        contents: text.slice(0, 2e3)
+      });
+      const vals = embRes.embeddings?.[0]?.values;
+      return Array.isArray(vals) && vals.length > 0 ? vals : null;
+    } catch {
+      return null;
+    }
+  }
+};
+var ollamaInstance = new OllamaProvider();
+var geminiInstance = new GeminiOptionalProvider();
+function resolveAIProvider() {
+  const mode = (process.env.AI_PROVIDER || "auto").trim().toLowerCase();
+  const disableExternal = process.env.AI_DISABLE_EXTERNAL === "true";
+  if (mode === "ollama") {
+    return ollamaInstance;
+  }
+  if (mode === "gemini") {
+    return geminiInstance;
+  }
+  if (process.env.OLLAMA_BASE_URL?.trim()) {
+    return ollamaInstance;
+  }
+  if (!disableExternal && process.env.GEMINI_API_KEY?.trim()) {
+    return geminiInstance;
+  }
+  return ollamaInstance;
+}
+async function getAllProvidersHealth() {
+  const active = resolveAIProvider();
+  const [ollama, gemini] = await Promise.all([
+    ollamaInstance.checkHealth(),
+    geminiInstance.checkHealth()
+  ]);
+  const activeStatus = active.id === "gemini" ? gemini : ollama;
+  return {
+    activeProvider: active.id,
+    activeStatus,
+    ollama,
+    gemini,
+    queueDepth: getAiQueueDepth(),
+    maxConcurrency: getConcurrencyLimit()
+  };
+}
 
 // server/auditAndStore.ts
-var workspaceStore = /* @__PURE__ */ new Map();
-function sanitizeWorkspaceId(reqOrRaw) {
-  const raw = typeof reqOrRaw === "string" ? reqOrRaw : String(reqOrRaw.headers["x-lexia-workspace-id"] || "default").trim();
-  const clean = raw.replace(/[^a-zA-Z0-9._@-]/g, "").slice(0, 80);
-  return clean.length >= 3 ? clean : "default";
+import crypto3 from "crypto";
+function normalizeTenantScope(tenantId) {
+  const clean = String(tenantId || "").trim();
+  if (!clean) {
+    throw new Error("TENANT_SCOPE_REQUIRED: Se requiere tenantId autenticado.");
+  }
+  return clean;
 }
-function getOrCreateWorkspaceState(workspaceId) {
-  const existing = workspaceStore.get(workspaceId);
-  if (existing) return existing;
-  const fresh = {
-    auditTrail: [],
-    humanReviews: [],
-    incidents: []
-  };
-  workspaceStore.set(workspaceId, fresh);
-  return fresh;
-}
-function recordAuditEvent(workspaceId, entry) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  const state = getOrCreateWorkspaceState(scope);
+async function recordAuditEvent(tenantId, entry) {
+  const scope = normalizeTenantScope(tenantId);
   const fullEntry = {
-    id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: `aud-${crypto3.randomUUID()}`,
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),
     workspaceId: scope,
     ...entry
   };
-  state.auditTrail.unshift(fullEntry);
-  if (state.auditTrail.length > 250) {
-    state.auditTrail = state.auditTrail.slice(0, 250);
-  }
+  await db.insertAuditTrail(fullEntry);
   return fullEntry;
 }
-function getAuditTrail(workspaceId, filters) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  const state = getOrCreateWorkspaceState(scope);
-  let items = state.auditTrail;
-  if (filters?.category && filters.category !== "todas") {
-    items = items.filter((e) => e.category === filters.category);
-  }
-  if (filters?.materia && filters.materia !== "Todas") {
-    items = items.filter((e) => e.materia.toLowerCase() === filters.materia?.toLowerCase());
-  }
-  const limit = Math.min(200, Math.max(1, filters?.limit || 80));
-  return items.slice(0, limit);
+async function getAuditTrail(tenantId, filters) {
+  const scope = normalizeTenantScope(tenantId);
+  return db.queryAuditTrail(scope, filters);
 }
-function createHumanReviewItem(workspaceId, params) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  const state = getOrCreateWorkspaceState(scope);
+async function createHumanReviewItem(tenantId, params) {
+  const scope = normalizeTenantScope(tenantId);
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const item = {
-    id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: `rev-${crypto3.randomUUID()}`,
     createdAt: now,
     updatedAt: now,
     workspaceId: scope,
     status: "pending_review",
     ...params
   };
-  state.humanReviews.unshift(item);
-  if (state.humanReviews.length > 120) {
-    state.humanReviews = state.humanReviews.slice(0, 120);
-  }
-  recordAuditEvent(scope, {
+  await db.insertHumanReview(item);
+  await recordAuditEvent(scope, {
     actor: "Sistema \xB7 Compuerta #157",
     action: `Solicitud de revisi\xF3n humana creada (${item.docType})`,
     category: "revision_humana",
@@ -1485,49 +3834,48 @@ function createHumanReviewItem(workspaceId, params) {
   });
   return item;
 }
-function listHumanReviews(workspaceId) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  return getOrCreateWorkspaceState(scope).humanReviews;
+async function listHumanReviews(tenantId) {
+  const scope = normalizeTenantScope(tenantId);
+  return db.listHumanReviews(scope);
 }
-function getHumanReviewById(workspaceId, id) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  return getOrCreateWorkspaceState(scope).humanReviews.find((r) => r.id === id) || null;
+async function getHumanReviewById(tenantId, id) {
+  const scope = normalizeTenantScope(tenantId);
+  return db.getHumanReviewById(scope, id);
 }
-function submitHumanReviewDecision(workspaceId, id, decision) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  const state = getOrCreateWorkspaceState(scope);
-  const target = state.humanReviews.find((r) => r.id === id);
-  if (!target) return null;
-  target.status = decision.status;
-  target.reviewerName = decision.reviewerName.trim();
-  target.reviewerMatricula = decision.reviewerMatricula?.trim() || void 0;
-  target.decisionNotes = decision.decisionNotes?.trim() || void 0;
-  target.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-  recordAuditEvent(scope, {
-    actor: target.reviewerMatricula ? `${target.reviewerName} (Mat. ${target.reviewerMatricula})` : target.reviewerName,
-    action: `Decisi\xF3n humana: ${decision.status} en "${target.title}"`,
+async function submitHumanReviewDecision(tenantId, id, decision) {
+  const scope = normalizeTenantScope(tenantId);
+  const updated = await db.updateHumanReviewDecision(scope, id, {
+    status: decision.status,
+    reviewerUserId: decision.reviewerUserId,
+    reviewerName: decision.reviewerName.trim(),
+    reviewerMatricula: decision.reviewerMatricula?.trim() || void 0,
+    decisionNotes: decision.decisionNotes?.trim() || void 0
+  });
+  if (!updated) return null;
+  await recordAuditEvent(scope, {
+    actor: updated.reviewerMatricula ? `${updated.reviewerName} (Mat. ${updated.reviewerMatricula})` : updated.reviewerName || decision.reviewerName,
+    action: `Decisi\xF3n humana: ${decision.status} en "${updated.title}"`,
     category: "revision_humana",
-    materia: target.materia,
+    materia: updated.materia,
     agentsInvoked: ["#157 Human Review Gate", "#158 Legal Audit Trail"],
-    expedienteRef: target.expedienteRef,
+    expedienteRef: updated.expedienteRef,
     sourcesUsed: [],
     verificationStatus: decision.status === "approved" ? "aprobado_humano" : "rechazado_humano",
-    summary: target.decisionNotes || `Estado actualizado a ${decision.status}.`
+    summary: updated.decisionNotes || `Estado actualizado a ${decision.status}.`
   });
-  return target;
+  return updated;
 }
-function addBreachIncident(workspaceId, params) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  const state = getOrCreateWorkspaceState(scope);
+async function addBreachIncident(tenantId, params) {
+  const scope = normalizeTenantScope(tenantId);
   const record = {
-    id: `inc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `inc-${crypto3.randomUUID()}`,
     reportedAt: (/* @__PURE__ */ new Date()).toISOString(),
     workspaceId: scope,
     status: "registrado",
     ...params
   };
-  state.incidents.unshift(record);
-  recordAuditEvent(scope, {
+  await db.insertBreachIncident(record);
+  await recordAuditEvent(scope, {
     actor: "Responsable de Privacidad / Estudio",
     action: `Incidente de seguridad registrado (${record.severity})`,
     category: "privacidad",
@@ -1539,59 +3887,58 @@ function addBreachIncident(workspaceId, params) {
   });
   return record;
 }
-function getPrivacyOverview(workspaceId) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  const state = getOrCreateWorkspaceState(scope);
-  const hasSupabase = Boolean(
-    (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL)?.trim() && (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY)?.trim()
-  );
+async function getPrivacyOverview(tenantId) {
+  const scope = normalizeTenantScope(tenantId);
+  const backendMode = getPersistenceBackendMode();
+  const incidents = await db.listBreachIncidents(scope);
+  const storageText = backendMode === "postgresql" ? "PostgreSQL multi-tenant aislado por tenant_id + RLS + almacenamiento privado en servidor" : "Almacenamiento temporal en memoria de desarrollo (sin PostgreSQL configurado)";
   return {
     workspaceId: scope,
-    isolationMode: "workspace_scoped_server_memory" + (hasSupabase ? "+supabase_proxy" : "+local_browser"),
+    isolationMode: `tenant_id_server_enforced (${backendMode})`,
     dataCategoriesProcessed: [
       {
-        category: "Datos identificatorios de clientes y partes",
+        category: "Datos identificatorios de clientes, causas y usuarios",
         purpose: "Gesti\xF3n CRM, redacci\xF3n de escritos y patrocinio letrado",
-        storageLocation: hasSupabase ? "Navegador (localStorage) + Supabase PostgREST" : "Navegador (localStorage) + memoria de sesi\xF3n servidor",
-        retentionControl: "Eliminaci\xF3n manual, respaldo JSON y aislamiento por x-lexia-workspace-id"
+        storageLocation: storageText,
+        retentionControl: "Aislamiento estricto por sesi\xF3n autenticada, borrado selectivo y respaldo cifrable v\xEDa pg_dump"
       },
       {
-        category: "Documentos judiciales, contratos y fragmentos RAG privados",
-        purpose: "OCR multimodal, an\xE1lisis de riesgos y Q&A aislado por expediente",
-        storageLocation: "\xCDndice privado en servidor aislado por workspaceId (sin cruce entre estudios)",
-        retentionControl: "Borrado selectivo por documento y ausencia de entrenamiento p\xFAblico sobre documentos privados"
+        category: "Documentos judiciales, PDFs y fragmentos RAG privados",
+        purpose: "Extracci\xF3n PDF, OCR local Tesseract, an\xE1lisis de riesgos y Q&A aislado",
+        storageLocation: "Directorio privado fuera de public/ y tabla document_chunks aislada por tenant_id",
+        retentionControl: "Eliminaci\xF3n f\xEDsica en disco + borrado en cascada por documento y estudio"
       },
       {
-        category: "Consultas enviadas al modelo de IA (Gemini Interactions / GenerateContent)",
+        category: "Consultas procesadas por el motor de IA",
         purpose: "Asistencia jur\xEDdica en tiempo real bajo instrucciones del profesional",
-        storageLocation: "Ejecuci\xF3n stateless (store: false en Interactions API); clave GEMINI_API_KEY aislada en servidor",
-        retentionControl: "Sin almacenamiento en historial del cliente cuando se activa Chat Temporal"
+        storageLocation: process.env.AI_DISABLE_EXTERNAL === "true" || process.env.AI_PROVIDER === "ollama" ? "Inferencia local en Ollama (sin env\xEDo a nubes externas) y registro sin PII" : "Proveedor IA configurado en servidor; registro de m\xE9tricas t\xE9cnicas sin prompts",
+        retentionControl: "Sin almacenamiento de prompts en bit\xE1cora ni uso de datos para entrenamiento"
       }
     ],
     normativeFrameworkPy: {
-      constitutionalBase: "Art. 135 Constituci\xF3n Nacional (H\xE1beas Data) y principios de privacidad documental",
+      constitutionalBase: "Art. 135 Constituci\xF3n Nacional (H\xE1beas Data) y deber de secreto profesional",
       law7593Note: "Ley N\xB0 7593/2025 de Protecci\xF3n de Datos Personales en la Rep\xFAblica del Paraguay: verificar fecha oficial de entrada en vigor, autoridad de control y reglamentaci\xF3n en BACN (bacn.gov.py) y Gaceta Oficial antes de emitir dict\xE1menes sancionatorios definitivos."
     },
-    incidents: state.incidents
+    incidents
   };
 }
-function generatePrivacyPolicyDraft(organizationName, workspaceId) {
+async function generatePrivacyPolicyDraft(organizationName, tenantId) {
   const safeOrg = organizationName.trim() || "[COMPLETAR: Denominaci\xF3n del Estudio Jur\xEDdico / Empresa]";
-  const overview = getPrivacyOverview(workspaceId);
+  const overview = await getPrivacyOverview(tenantId);
   return `AVISO DE PRIVACIDAD Y TRATAMIENTO DE DATOS PERSONALES (BORRADOR ASISTIDO)
 
 Responsable del Tratamiento: ${safeOrg}
 Jurisdicci\xF3n aplicable: Rep\xFAblica del Paraguay (Art. 135 Constituci\xF3n Nacional; Ley N\xB0 1682/01 y modificatorias; consideraci\xF3n referencial de la Ley N\xB0 7593/2025 sujeta a verificaci\xF3n oficial de vigencia y reglamentaci\xF3n en BACN / Gaceta Oficial).
-Espacio de Trabajo Aislado: ${overview.workspaceId}
+Espacio Organizacional (Tenant ID): ${overview.workspaceId}
 
 1. FINALIDAD DEL TRATAMIENTO
 Los datos personales, documentos contractuales y piezas procesales incorporados en LexIAParaguay son tratados exclusivamente para la prestaci\xF3n de servicios jur\xEDdicos, an\xE1lisis documental asistido, redacci\xF3n de escritos y seguimiento de expedientes.
 
-2. SEPARACI\xD3N Y AISLAMIENTO
-Los documentos indexados para consulta inteligente permanecen aislados bajo el identificador de espacio de trabajo "${overview.workspaceId}", sin acceso cruzado entre distintos estudios u organizaciones.
+2. SEPARACI\xD3N Y AISLAMIENTO MULTI-TENANT
+Los documentos, expedientes y fragmentos indexados permanecen aislados bajo el identificador de organizaci\xF3n "${overview.workspaceId}", verificados mediante sesi\xF3n autenticada en servidor y pol\xEDticas de separaci\xF3n de datos.
 
 3. PROCESAMIENTO MEDIANTE INTELIGENCIA ARTIFICIAL
-Las consultas y extractos procesados v\xEDa backend utilizan llamadas sin retenci\xF3n de estado conversacional en el proveedor de IA (store: false) y est\xE1n sujetos a revisi\xF3n humana obligatoria (#157) antes de su presentaci\xF3n judicial o suscripci\xF3n contractual.
+Las consultas procesadas utilizan el proveedor configurado en servidor (${process.env.AI_PROVIDER || "auto"}) bajo control de confidencialidad y est\xE1n sujetas a revisi\xF3n humana obligatoria (#157) antes de su presentaci\xF3n judicial o suscripci\xF3n contractual.
 
 4. DERECHOS DEL TITULAR
 El titular podr\xE1 solicitar acceso, rectificaci\xF3n, actualizaci\xF3n o supresi\xF3n de sus datos conforme al Art. 135 de la Constituci\xF3n Nacional y la legislaci\xF3n paraguaya vigente ante [COMPLETAR: Correo de contacto de privacidad / Delegado].
@@ -1601,20 +3948,22 @@ Este documento constituye un borrador t\xE9cnico y debe ser revisado y aprobado 
 }
 
 // server/knowledgeService.ts
-var privateKnowledgeByWorkspace = /* @__PURE__ */ new Map();
-function getWorkspaceKnowledge(workspaceId) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  const existing = privateKnowledgeByWorkspace.get(scope);
-  if (existing) return existing;
-  const fresh = {
-    documents: /* @__PURE__ */ new Map(),
-    chunks: []
-  };
-  privateKnowledgeByWorkspace.set(scope, fresh);
-  return fresh;
-}
+import crypto4 from "crypto";
 function normalizeSearchText(text) {
   return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s]/g, " ");
+}
+function cosineSimilarity(a, b) {
+  if (!a.length || !b.length || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 function chunkDocumentText(params) {
   const clean = params.text.replace(/\r\n/g, "\n").trim();
@@ -1624,7 +3973,8 @@ function chunkDocumentText(params) {
   const chunks = [];
   let cursor = 0;
   let chunkIndex = 1;
-  while (cursor < clean.length && chunkIndex <= 80) {
+  const indexedAt = (/* @__PURE__ */ new Date()).toISOString();
+  while (cursor < clean.length && chunkIndex <= 150) {
     let end = Math.min(clean.length, cursor + maxChunkChars);
     if (end < clean.length) {
       const nextBreak = clean.lastIndexOf("\n", end);
@@ -1638,6 +3988,7 @@ function chunkDocumentText(params) {
       const lastPageNum = pageMatches && pageMatches.length > 0 ? Number(pageMatches[pageMatches.length - 1].replace(/\D/g, "")) || 1 : Math.max(1, Math.ceil((cursor + 1) / 2600));
       chunks.push({
         chunkId: `${params.docId}-c${chunkIndex}`,
+        tenantId: params.tenantId,
         docId: params.docId,
         docName: params.docName,
         docType: params.docType,
@@ -1645,8 +3996,9 @@ function chunkDocumentText(params) {
         pageEstimate: lastPageNum,
         chunkIndex,
         text: slice,
-        sha256: params.sha256,
-        indexedAt: (/* @__PURE__ */ new Date()).toISOString()
+        sha256: params.sha256 || null,
+        embedding: null,
+        indexedAt
       });
       chunkIndex += 1;
     }
@@ -1655,13 +4007,16 @@ function chunkDocumentText(params) {
   }
   return chunks;
 }
-function indexPrivateDocument(params) {
-  const scope = sanitizeWorkspaceId(params.workspaceId);
-  const store = getWorkspaceKnowledge(scope);
-  const docId = params.docId?.trim() || `pdoc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+async function indexPrivateDocument(params) {
+  const tenantId = params.tenantId.trim();
+  if (!tenantId) {
+    throw new Error("TENANT_SCOPE_REQUIRED");
+  }
+  const docId = params.docId?.trim() || `pdoc-${crypto4.randomUUID()}`;
   const expedienteRef = params.expedienteRef?.trim() || "Sin vincular";
-  store.chunks = store.chunks.filter((c) => c.docId !== docId);
+  const indexedAt = (/* @__PURE__ */ new Date()).toISOString();
   const chunks = chunkDocumentText({
+    tenantId,
     docId,
     docName: params.docName,
     docType: params.docType,
@@ -1669,62 +4024,108 @@ function indexPrivateDocument(params) {
     text: params.text,
     sha256: params.sha256
   });
-  store.chunks.push(...chunks);
+  let embeddedAny = false;
+  if (params.aiProvider) {
+    for (const chunk of chunks.slice(0, 24)) {
+      const vec = await params.aiProvider.embed(chunk.text);
+      if (vec) {
+        chunk.embedding = vec;
+        embeddedAny = true;
+      } else {
+        break;
+      }
+    }
+  }
+  const pagesInput = params.pages && params.pages.length > 0 ? params.pages : [
+    {
+      pageNumber: 1,
+      extractionMethod: params.ocrMethod || "plain_text",
+      confidence: params.ocrConfidence ?? null,
+      textContent: params.text
+    }
+  ];
+  const dbPages = pagesInput.map((p) => ({
+    id: `${docId}-p${p.pageNumber}`,
+    tenantId,
+    documentId: docId,
+    pageNumber: p.pageNumber,
+    extractionMethod: p.extractionMethod,
+    confidence: p.confidence ?? null,
+    textContent: p.textContent
+  }));
   const meta = {
     docId,
-    workspaceId: scope,
+    tenantId,
     docName: params.docName,
     docType: params.docType,
     expedienteRef,
-    sha256: params.sha256,
+    mimeType: params.mimeType || "text/plain",
+    byteSize: params.byteSize ?? Buffer.byteLength(params.text, "utf8"),
+    storageKey: params.storageKey || null,
+    sha256: params.sha256 || null,
+    summary: params.summary || null,
+    ocrMethod: params.ocrMethod || "plain_text",
+    ocrConfidence: params.ocrConfidence ?? null,
+    pageCount: dbPages.length,
     chunkCount: chunks.length,
     charCount: params.text.length,
-    indexedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    summary: params.summary
+    indexedAt
   };
-  store.documents.set(docId, meta);
-  if (store.chunks.length > 400) {
-    store.chunks = store.chunks.slice(-400);
-  }
-  return { meta, chunks };
+  await db.upsertPrivateDocumentWithChunks({
+    document: meta,
+    pages: dbPages,
+    chunks
+  });
+  return {
+    meta,
+    chunks,
+    embeddingMode: embeddedAny ? "vector+lexical" : "lexical-only"
+  };
 }
-function listIndexedDocuments(workspaceId) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  const store = getWorkspaceKnowledge(scope);
-  return Array.from(store.documents.values()).sort(
-    (a, b) => b.indexedAt.localeCompare(a.indexedAt)
-  );
+async function listIndexedDocuments(tenantId) {
+  return db.listPrivateDocuments(tenantId);
 }
-function deleteIndexedDocument(workspaceId, docId) {
-  const scope = sanitizeWorkspaceId(workspaceId);
-  const store = getWorkspaceKnowledge(scope);
-  const existed = store.documents.delete(docId);
-  store.chunks = store.chunks.filter((c) => c.docId !== docId);
-  return existed;
+async function getIndexedDocument(tenantId, docId) {
+  return db.getPrivateDocumentById(tenantId, docId);
 }
-function retrievePrivateDocChunks(params) {
-  const scope = sanitizeWorkspaceId(params.workspaceId);
-  const store = getWorkspaceKnowledge(scope);
-  if (store.chunks.length === 0) return [];
+async function deleteIndexedDocument(tenantId, docId) {
+  return db.deletePrivateDocument(tenantId, docId);
+}
+async function retrievePrivateDocChunks(params) {
+  const tenantChunks = await db.listTenantDocumentChunks({
+    tenantId: params.tenantId,
+    expedienteRef: params.expedienteRef,
+    docId: params.docId
+  });
+  if (tenantChunks.length === 0) return [];
   const tokens = Array.from(
     new Set(normalizeSearchText(params.query).split(/\s+/).filter((t) => t.length >= 3))
   ).slice(0, 24);
-  const targetExp = params.expedienteRef?.trim().toLowerCase();
-  const targetDocId = params.docId?.trim();
+  const hasEmbeddings = tenantChunks.some((c) => Array.isArray(c.embedding) && c.embedding.length > 0);
+  const queryEmbedding = hasEmbeddings && params.aiProvider ? await params.aiProvider.embed(params.query) : null;
   const scored = [];
-  for (const chunk of store.chunks) {
-    if (targetDocId && chunk.docId !== targetDocId) continue;
-    if (targetExp && targetExp !== "sin vincular" && chunk.expedienteRef.toLowerCase() !== targetExp) {
-      continue;
-    }
+  for (const chunk of tenantChunks) {
     const hay = normalizeSearchText(`${chunk.docName} ${chunk.text}`);
-    let score = targetDocId ? 5 : 1;
+    let lexicalScore = params.docId ? 5 : 1;
     for (const tok of tokens) {
       if (hay.includes(tok)) {
-        score += tok.length >= 6 ? 4 : 2;
+        lexicalScore += tok.length >= 6 ? 4 : 2;
       }
     }
-    scored.push({ ...chunk, score });
+    let vectorBonus = 0;
+    let mode = "lexical";
+    if (queryEmbedding && Array.isArray(chunk.embedding) && chunk.embedding.length > 0) {
+      const sim = cosineSimilarity(queryEmbedding, chunk.embedding);
+      if (sim > 0) {
+        vectorBonus = Math.round(sim * 25 * 100) / 100;
+        mode = "hybrid-vector+lexical";
+      }
+    }
+    scored.push({
+      ...chunk,
+      score: lexicalScore + vectorBonus,
+      retrievalMode: mode
+    });
   }
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, params.limit || 6);
@@ -1744,30 +4145,171 @@ function findKnownLawReferencesInCorpus() {
   }
   return known;
 }
+async function retrieveNormativeContextHybrid(params) {
+  const normQuery = normalizeSearchText(params.query);
+  const normMateria = normalizeSearchText(params.materia);
+  const tokens = Array.from(
+    new Set(normQuery.split(/\s+/).filter((t) => t.length >= 3))
+  ).slice(0, 20);
+  const candidates = [];
+  for (const code of CODIGOS_PARAGUAY) {
+    const codeCat = normalizeSearchText(code.categoria);
+    const codeName = normalizeSearchText(`${code.ley} ${code.nombre} ${code.descripcion}`);
+    const materiaBoost = codeCat === normMateria || codeName.includes(normMateria) ? 6 : 0;
+    for (const art of code.articulosClave) {
+      const hay = normalizeSearchText(`${art.numero} ${art.titulo} ${art.contenido} ${code.ley}`);
+      let score = materiaBoost;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) {
+          score += tok.length >= 5 ? 3 : 2;
+        }
+      }
+      if (score >= 4) {
+        candidates.push({
+          ley: code.ley,
+          numero: art.numero,
+          titulo: art.titulo,
+          estado: art.estado || code.estadoNorma,
+          contenido: art.contenido,
+          url: code.fuenteOficialUrl,
+          sourceType: "corpus-curado-local",
+          score
+        });
+      }
+    }
+  }
+  let usedVector = false;
+  try {
+    const importedArticles = await db.listNormativeArticles();
+    const needsEmbedding = importedArticles.some(
+      (a) => Array.isArray(a.embedding) && a.embedding.length > 0
+    );
+    const qVec = needsEmbedding && params.aiProvider ? await params.aiProvider.embed(params.query) : null;
+    for (const art of importedArticles) {
+      const hay = normalizeSearchText(`${art.ley} ${art.numero} ${art.titulo} ${art.contenido}`);
+      let score = 1;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) score += tok.length >= 5 ? 3 : 2;
+      }
+      if (qVec && Array.isArray(art.embedding) && art.embedding.length > 0) {
+        const sim = cosineSimilarity(qVec, art.embedding);
+        if (sim > 0.25) {
+          score += Math.round(sim * 20);
+          usedVector = true;
+        }
+      }
+      if (score >= 4) {
+        candidates.push({
+          ley: art.ley,
+          numero: art.numero,
+          titulo: art.titulo,
+          estado: art.estado,
+          contenido: art.contenido,
+          url: art.url,
+          sourceType: usedVector ? "vector-local" : "fuente-oficial-importada",
+          score
+        });
+      }
+    }
+  } catch {
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  const finalFragments = candidates.slice(0, 5);
+  const groundingMode = usedVector ? "hybrid-vector+lexical" : "hybrid-local-lexical";
+  const contextBlock = finalFragments.length > 0 ? `Fragmentos normativos recuperados por el motor RAG (${groundingMode}) para fundamentar la respuesta (no inventes art\xEDculos fuera de lo verificado):
+` + finalFragments.map(
+    (f, i) => `[${i + 1}] ${f.ley} \xB7 ${f.numero} (${f.titulo}) [${f.estado}]: ${f.contenido} (Fuente: ${f.url})`
+  ).join("\n") : "Sin coincidencia literal exacta en el corpus verificado para esta consulta; aplica rigor normativo paraguayo general y advierte verificaci\xF3n directa en BACN/PJ/CSJ antes de citar art\xEDculos espec\xEDficos.";
+  return {
+    contextBlock,
+    ragTrace: {
+      groundingMode,
+      retrievedCount: finalFragments.length,
+      retrievedRefs: finalFragments.map((f) => ({
+        ley: f.ley,
+        numero: f.numero,
+        titulo: f.titulo,
+        url: f.url,
+        sourceType: f.sourceType
+      })),
+      externalConnectorsPending: ["apps.csj.gov.py (acceso autenticado institucional SGT)"]
+    }
+  };
+}
+async function importOfficialNormativeSource(params) {
+  const parsedUrl = new URL(params.url);
+  const officialHosts = ["bacn.gov.py", "www.bacn.gov.py", "gacetaoficial.gov.py", "www.gacetaoficial.gov.py", "csj.gov.py", "www.csj.gov.py", "pj.gov.py", "www.pj.gov.py", "congreso.gov.py", "www.congreso.gov.py", "silpy.congreso.gov.py"];
+  if (!officialHosts.some((h) => parsedUrl.hostname.toLowerCase() === h)) {
+    throw new Error(
+      "Solo se permite registrar fuentes de portales oficiales paraguayos (bacn.gov.py, gacetaoficial.gov.py, csj.gov.py, pj.gov.py, congreso.gov.py)."
+    );
+  }
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const sha256 = crypto4.createHash("sha256").update(params.contenido, "utf8").digest("hex");
+  const sourceId = `nsrc-${crypto4.randomUUID()}`;
+  const source = {
+    id: sourceId,
+    sourceName: params.sourceName.trim(),
+    url: parsedUrl.toString(),
+    jurisdiction: "Rep\xFAblica del Paraguay",
+    docType: params.docType.trim(),
+    publishedAt: params.publishedAt?.trim() || null,
+    consultedAt: now,
+    version: (params.version || "1.0").trim(),
+    sha256,
+    verificationStatus: "importada_oficial",
+    summary: `${params.ley} \xB7 ${params.numero}: ${params.titulo}`,
+    createdAt: now
+  };
+  const embedding = params.aiProvider ? await params.aiProvider.embed(`${params.ley} ${params.numero} ${params.titulo}
+${params.contenido}`) : null;
+  const article = {
+    id: `nart-${crypto4.randomUUID()}`,
+    sourceId,
+    ley: params.ley.trim(),
+    numero: params.numero.trim(),
+    titulo: params.titulo.trim(),
+    estado: params.estado.trim(),
+    contenido: params.contenido.trim(),
+    url: parsedUrl.toString(),
+    embedding,
+    createdAt: now
+  };
+  await db.insertNormativeSourceWithArticles({ source, articles: [article] });
+  return { source, article };
+}
 async function getNormativeUpdatesFeed() {
-  const hasFirecrawl = Boolean(process.env.FIRECRAWL_API_KEY?.trim());
-  const hasMcp = Boolean(process.env.MCP_SERVER_URL?.trim());
-  const liveConnectorStatus = hasFirecrawl ? "firecrawl_configurado" : hasMcp ? "mcp_configurado" : "pendiente_firecrawl_o_mcp";
+  const importedSources = await db.listNormativeSources().catch(() => []);
   const officialSources = [
     {
       name: "BACN \u2013 Leyes Paraguayas",
       url: "https://www.bacn.gov.py/leyes-paraguayas",
-      scope: "Leyes sancionadas, promulgadas y textos consolidados"
+      scope: "Leyes sancionadas, promulgadas y textos consolidados",
+      status: "fuente_oficial_referenciada"
     },
     {
       name: "Gaceta Oficial de la Rep\xFAblica del Paraguay",
       url: "https://gacetaoficial.gov.py",
-      scope: "Publicaci\xF3n oficial de leyes, decretos y fecha de entrada en vigor"
+      scope: "Publicaci\xF3n oficial de leyes, decretos y fecha de entrada en vigor",
+      status: "fuente_oficial_referenciada"
     },
     {
       name: "CSJ \u2013 Legislaci\xF3n y Acordadas",
-      url: "https://www.csj.gov.py/legislacion",
-      scope: "Acordadas SGT, calendario judicial y reglamentos internos"
+      url: "https://www.csj.gov.py/legislacion/",
+      scope: "Acordadas SGT, calendario judicial y reglamentos internos",
+      status: "fuente_oficial_referenciada"
     },
     {
       name: "CSJ \u2013 Jurisprudencia",
       url: "https://www.csj.gov.py/jurisprudencia/",
-      scope: "Acuerdos y Sentencias de las Salas Constitucional, Civil y Penal"
+      scope: "Acuerdos y Sentencias de las Salas Constitucional, Civil y Penal",
+      status: "fuente_oficial_referenciada"
+    },
+    {
+      name: "Poder Judicial del Paraguay",
+      url: "https://www.pj.gov.py/",
+      scope: "Portal institucional, ingresos judiciales y notificaciones electr\xF3nicas",
+      status: "fuente_oficial_referenciada"
     }
   ];
   const curatedWatchlist = [
@@ -1775,27 +4317,31 @@ async function getNormativeUpdatesFeed() {
       norma: "Ley N\xB0 7593/2025 \xB7 Protecci\xF3n de Datos Personales",
       fuero: "Constitucional / Privacidad (PY-10)",
       estado: "Requiere verificaci\xF3n de vigencia y reglamentaci\xF3n oficial",
-      detalle: "Verificar fecha oficial de entrada en vigor, autoridad de aplicaci\xF3n y plazos de adecuaci\xF3n en BACN y Gaceta Oficial antes de invocar r\xE9gimen sancionatorio definitivo.",
+      verificationStatus: "pendiente_verificacion_externa",
+      detalle: "Confirmar fecha oficial de entrada en vigor, autoridad de aplicaci\xF3n y plazos de adecuaci\xF3n en BACN y Gaceta Oficial antes de afirmar exigibilidad sancionatoria definitiva.",
       url: "https://www.bacn.gov.py/leyes-paraguayas"
     },
     {
       norma: "Ley N\xB0 7021/2022 \xB7 Suministro y Contrataciones P\xFAblicas",
       fuero: "Administrativo (PY-4)",
-      estado: "Vigente (reemplaza r\xE9gimen general Ley 2051/03)",
+      estado: "Incorporada en corpus curado (reemplaza r\xE9gimen general Ley 2051/03)",
+      verificationStatus: "incorporada_curada",
       detalle: "Rige procedimientos de contrataci\xF3n p\xFAblica y protestas ante la Direcci\xF3n Nacional de Contrataciones P\xFAblicas (DNCP).",
       url: "https://www.bacn.gov.py/leyes-paraguayas"
     },
     {
       norma: "Ley N\xB0 6822/2021 \xB7 Servicios de Confianza y Firma Electr\xF3nica",
       fuero: "Notarial / Digital (PY-7)",
-      estado: "Vigente (actualiza marco de Ley 4017/10)",
+      estado: "Incorporada en corpus curado (actualiza marco de Ley 4017/10)",
+      verificationStatus: "incorporada_curada",
       detalle: "Equivalencia probatoria de firma electr\xF3nica cualificada emitida por prestadores acreditados ante el MIC.",
       url: "https://www.bacn.gov.py/leyes-paraguayas"
     },
     {
       norma: "Ley N\xB0 6480/2020 \xB7 Empresas por Acciones Simplificadas (EAS)",
       fuero: "Comercial / Societario (PY-1)",
-      estado: "Vigente",
+      estado: "Incorporada en corpus curado",
+      verificationStatus: "incorporada_curada",
       detalle: "Tipo societario digital gestionado mediante SUACE / MIC, complementario al r\xE9gimen societario del C\xF3digo Civil.",
       url: "https://www.bacn.gov.py/leyes-paraguayas"
     },
@@ -1803,17 +4349,406 @@ async function getNormativeUpdatesFeed() {
       norma: "Calendario Judicial CSJ 2026 y Arts. 148-150 CPC",
       fuero: "Procesal Civil (PY-8)",
       estado: "Activo en Calculadora Plazos 2026",
+      verificationStatus: "incorporada_curada",
       detalle: "Exclusi\xF3n autom\xE1tica de feria judicial de enero, d\xEDas inh\xE1biles y feriados nacionales/judiciales en Paraguay.",
-      url: "https://www.csj.gov.py/legislacion"
+      url: "https://www.csj.gov.py/legislacion/"
     }
   ];
   return {
     checkedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    liveConnectorStatus,
-    externalLimitationNote: liveConnectorStatus === "pendiente_firecrawl_o_mcp" ? "Monitoreo autom\xE1tico en vivo de Gaceta Oficial y CSJ requiere configurar FIRECRAWL_API_KEY o MCP_SERVER_URL. Se muestran fuentes oficiales verificables y lista prioritaria PY-10." : "Conector externo configurado para verificaci\xF3n complementaria.",
+    liveConnectorStatus: "corpus_curado_e_importacion_oficial",
+    externalLimitationNote: "El sistema no ejecuta scraping no autorizado contra portales judiciales ni afirma sincronizaci\xF3n autom\xE1tica en vivo sin importaci\xF3n expl\xEDcita. Se distinguen normas curadas incorporadas, normas oficiales importadas en base de datos y fuentes oficiales para verificaci\xF3n directa.",
     officialSources,
-    curatedWatchlist
+    curatedWatchlist,
+    importedSources
   };
+}
+
+// server/ocrService.ts
+import crypto5 from "crypto";
+import { execFile } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { promisify } from "util";
+import { PDFParse } from "pdf-parse";
+import { createWorker } from "tesseract.js";
+var execFileAsync = promisify(execFile);
+var DocumentUploadError = class extends Error {
+  constructor(message, code, statusCode = 400) {
+    super(message);
+    this.name = "DocumentUploadError";
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+};
+function getPrivateStorageRoot() {
+  const raw = process.env.PRIVATE_STORAGE_DIR?.trim() || "./storage/private_docs";
+  return path.resolve(process.cwd(), raw);
+}
+function getMaxUploadBytes() {
+  const n = Number(process.env.MAX_UPLOAD_BYTES);
+  return Number.isFinite(n) && n >= 1024 ? n : 10 * 1024 * 1024;
+}
+function ensurePrivateStorageDirectory(tenantId) {
+  const root = getPrivateStorageRoot();
+  const safeTenant = tenantId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const tenantDir = path.resolve(root, safeTenant);
+  if (tenantDir !== root && !tenantDir.startsWith(root + path.sep)) {
+    throw new DocumentUploadError("Ruta de almacenamiento inv\xE1lida.", "INVALID_STORAGE_PATH", 400);
+  }
+  fs.mkdirSync(tenantDir, { recursive: true });
+  return tenantDir;
+}
+function detectMagicMimeType(buffer, declaredMime) {
+  if (buffer.length >= 4 && buffer.subarray(0, 4).toString("ascii") === "%PDF") {
+    return "application/pdf";
+  }
+  if (buffer.length >= 8 && buffer[0] === 137 && buffer[1] === 80 && buffer[2] === 78 && buffer[3] === 71) {
+    return "image/png";
+  }
+  if (buffer.length >= 3 && buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255) {
+    return "image/jpeg";
+  }
+  if (buffer.length >= 12 && buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP") {
+    return "image/webp";
+  }
+  const sample = buffer.subarray(0, Math.min(4096, buffer.length));
+  if (!sample.includes(0) && (declaredMime?.startsWith("text/") || declaredMime === "application/json" || !declaredMime)) {
+    return declaredMime === "application/json" ? "application/json" : "text/plain";
+  }
+  throw new DocumentUploadError(
+    "Formato de archivo no permitido o cabecera binaria inv\xE1lida. Solo se aceptan PDF, PNG, JPEG, WEBP y texto plano UTF-8.",
+    "UNSUPPORTED_MIME",
+    400
+  );
+}
+function savePrivateBufferToDisk(params) {
+  const maxBytes = getMaxUploadBytes();
+  if (params.buffer.byteLength === 0) {
+    throw new DocumentUploadError("El archivo est\xE1 vac\xEDo.", "EMPTY_FILE", 400);
+  }
+  if (params.buffer.byteLength > maxBytes) {
+    throw new DocumentUploadError(
+      `El archivo excede el l\xEDmite m\xE1ximo permitido de ${Math.round(maxBytes / (1024 * 1024))} MB.`,
+      "FILE_TOO_LARGE",
+      413
+    );
+  }
+  const root = getPrivateStorageRoot();
+  const tenantDir = ensurePrivateStorageDirectory(params.tenantId);
+  const safeExt = params.extension.replace(/[^a-z0-9.]/gi, "").slice(0, 10) || ".bin";
+  const fileName = `${crypto5.randomUUID()}${safeExt.startsWith(".") ? safeExt : `.${safeExt}`}`;
+  const absolutePath = path.resolve(tenantDir, fileName);
+  if (!absolutePath.startsWith(root + path.sep)) {
+    throw new DocumentUploadError("Ruta fuera del almacenamiento privado.", "PATH_TRAVERSAL_BLOCKED", 403);
+  }
+  fs.writeFileSync(absolutePath, params.buffer);
+  const storageKey = path.relative(root, absolutePath);
+  const sha256 = crypto5.createHash("sha256").update(params.buffer).digest("hex");
+  return { storageKey, absolutePath, sha256 };
+}
+function readPrivateBufferFromDisk(tenantId, storageKey) {
+  const root = getPrivateStorageRoot();
+  const safeTenant = tenantId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const expectedTenantPrefix = path.resolve(root, safeTenant) + path.sep;
+  const resolved = path.resolve(root, storageKey);
+  if (!resolved.startsWith(expectedTenantPrefix)) {
+    throw new DocumentUploadError("Acceso denegado fuera del tenant.", "PATH_TRAVERSAL_BLOCKED", 403);
+  }
+  if (!fs.existsSync(resolved)) return null;
+  return fs.readFileSync(resolved);
+}
+function deletePrivateFileFromDisk(tenantId, storageKey) {
+  if (!storageKey) return;
+  try {
+    const root = getPrivateStorageRoot();
+    const safeTenant = tenantId.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const expectedTenantPrefix = path.resolve(root, safeTenant) + path.sep;
+    const resolved = path.resolve(root, storageKey);
+    if (resolved.startsWith(expectedTenantPrefix) && fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+  } catch {
+  }
+}
+async function hasSystemBinary(binName) {
+  try {
+    await execFileAsync("which", [binName], { timeout: 1500 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function getOcrCapabilitiesHealth() {
+  const [hasTesseractCli, hasPdftoppm] = await Promise.all([
+    hasSystemBinary("tesseract"),
+    hasSystemBinary("pdftoppm")
+  ]);
+  const tessdataPrefix = process.env.TESSDATA_PREFIX?.trim() || null;
+  const hasLocalTrainedData = Boolean(
+    tessdataPrefix && fs.existsSync(path.join(tessdataPrefix, "spa.traineddata"))
+  );
+  return {
+    pdfNativeParser: "pdf-parse v2 (disponible offline)",
+    tesseractCliInstalled: hasTesseractCli,
+    pdftoppmInstalled: hasPdftoppm,
+    tesseractJsBundled: true,
+    tessdataPrefix,
+    offlineSpaTrainedDataPresent: hasLocalTrainedData || hasTesseractCli,
+    ocrLangs: (process.env.OCR_LANGS || "spa").trim(),
+    storageDir: getPrivateStorageRoot()
+  };
+}
+async function runTesseractOnImageBuffer(imageBuffer) {
+  const langs = (process.env.OCR_LANGS || "spa").trim();
+  const hasCli = await hasSystemBinary("tesseract");
+  if (hasCli) {
+    const tmpFile = path.join(os.tmpdir(), `lexia-ocr-${crypto5.randomUUID()}.img`);
+    fs.writeFileSync(tmpFile, imageBuffer);
+    try {
+      const { stdout } = await execFileAsync("tesseract", [tmpFile, "stdout", "-l", langs], {
+        timeout: 3e4,
+        maxBuffer: 10 * 1024 * 1024
+      });
+      return { text: stdout.trim(), confidence: 0.85 };
+    } finally {
+      fs.unlink(tmpFile, () => {
+      });
+    }
+  }
+  const tessdataPrefix = process.env.TESSDATA_PREFIX?.trim();
+  const workerOpts = {};
+  if (tessdataPrefix && fs.existsSync(tessdataPrefix)) {
+    workerOpts.langPath = tessdataPrefix;
+    workerOpts.gzip = false;
+  }
+  const worker = await createWorker(langs, 1, workerOpts);
+  try {
+    const ret = await worker.recognize(imageBuffer);
+    return {
+      text: (ret.data.text || "").trim(),
+      confidence: typeof ret.data.confidence === "number" ? Math.round(ret.data.confidence) / 100 : 0.75
+    };
+  } finally {
+    await worker.terminate();
+  }
+}
+async function tryRasterizeAndOcrScannedPdf(pdfBuffer) {
+  const [hasPdftoppm, hasTesseract] = await Promise.all([
+    hasSystemBinary("pdftoppm"),
+    hasSystemBinary("tesseract")
+  ]);
+  if (!hasPdftoppm && !process.env.TESSDATA_PREFIX?.trim()) {
+    return null;
+  }
+  if (!hasPdftoppm) return null;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lexia-pdfocr-"));
+  const pdfPath = path.join(tmpDir, "input.pdf");
+  const outPrefix = path.join(tmpDir, "page");
+  fs.writeFileSync(pdfPath, pdfBuffer);
+  try {
+    await execFileAsync("pdftoppm", ["-png", "-r", "180", "-f", "1", "-l", "12", pdfPath, outPrefix], {
+      timeout: 45e3
+    });
+    const pngFiles = fs.readdirSync(tmpDir).filter((f) => f.endsWith(".png")).sort();
+    if (pngFiles.length === 0) return null;
+    const pages = [];
+    for (let i = 0; i < pngFiles.length; i++) {
+      const imgBuf = fs.readFileSync(path.join(tmpDir, pngFiles[i]));
+      if (hasTesseract || process.env.TESSDATA_PREFIX?.trim()) {
+        const ocr = await runTesseractOnImageBuffer(imgBuf);
+        pages.push({
+          pageNumber: i + 1,
+          extractionMethod: "tesseract_ocr",
+          confidence: ocr.confidence,
+          textContent: ocr.text || "[ILEGIBLE]"
+        });
+      }
+    }
+    return pages.length > 0 ? pages : null;
+  } catch {
+    return null;
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+async function extractDocumentTextLocally(params) {
+  const detectedMimeType = detectMagicMimeType(params.buffer, params.declaredMime);
+  const sha256 = crypto5.createHash("sha256").update(params.buffer).digest("hex");
+  const byteSize = params.buffer.byteLength;
+  if (detectedMimeType === "text/plain" || detectedMimeType === "application/json") {
+    const textContent = params.buffer.toString("utf8").replace(/\r\n/g, "\n").trim();
+    if (!textContent) {
+      throw new DocumentUploadError("El documento de texto no contiene caracteres legibles.", "EMPTY_TEXT", 400);
+    }
+    return {
+      extractedText: `[P\xE1gina 1]
+${textContent}`,
+      pages: [
+        {
+          pageNumber: 1,
+          extractionMethod: "plain_text",
+          confidence: 1,
+          textContent
+        }
+      ],
+      ocrMethod: "plain_text",
+      ocrConfidence: 1,
+      readableQuality: "alta",
+      notes: "Texto plano UTF-8 extra\xEDdo directamente en servidor.",
+      sha256,
+      byteSize,
+      detectedMimeType
+    };
+  }
+  if (detectedMimeType === "application/pdf") {
+    let parser = null;
+    try {
+      parser = new PDFParse({ data: new Uint8Array(params.buffer) });
+      const textRes = await parser.getText();
+      const nativePages = (textRes.pages || []).map((p) => ({
+        pageNumber: p.num,
+        extractionMethod: "pdf_native",
+        confidence: 0.98,
+        textContent: (p.text || "").trim()
+      }));
+      const totalChars = nativePages.reduce((acc, p) => acc + p.textContent.length, 0);
+      const pageCount = Math.max(1, nativePages.length || textRes.total || 1);
+      const avgCharsPerPage = totalChars / pageCount;
+      if (avgCharsPerPage >= 35 && totalChars > 0) {
+        const formatted = nativePages.filter((p) => p.textContent.length > 0).map((p) => `[P\xE1gina ${p.pageNumber}]
+${p.textContent}`).join("\n\n");
+        return {
+          extractedText: formatted || textRes.text.trim(),
+          pages: nativePages,
+          ocrMethod: "pdf_native",
+          ocrConfidence: 0.98,
+          readableQuality: "alta",
+          notes: `Texto digital extra\xEDdo nativamente de ${pageCount} p\xE1gina(s) PDF mediante pdf-parse.`,
+          sha256,
+          byteSize,
+          detectedMimeType
+        };
+      }
+      const ocrPages = await tryRasterizeAndOcrScannedPdf(params.buffer);
+      if (ocrPages && ocrPages.some((p) => p.textContent && p.textContent !== "[ILEGIBLE]")) {
+        const avgConf = ocrPages.reduce((s, p) => s + (p.confidence || 0.7), 0) / ocrPages.length;
+        const formatted = ocrPages.map((p) => `[P\xE1gina ${p.pageNumber}]
+${p.textContent}`).join("\n\n");
+        return {
+          extractedText: formatted,
+          pages: ocrPages,
+          ocrMethod: "tesseract_ocr",
+          ocrConfidence: Math.round(avgConf * 100) / 100,
+          readableQuality: avgConf >= 0.75 ? "media" : "parcial",
+          notes: `OCR local ejecutado con Tesseract sobre ${ocrPages.length} p\xE1gina(s) rasterizadas.`,
+          sha256,
+          byteSize,
+          detectedMimeType
+        };
+      }
+      throw new DocumentUploadError(
+        "El PDF parece escaneado (sin capa de texto digital) y el servidor actual no tiene instalados pdftoppm + tesseract-ocr-spa para rasterizarlo localmente. Instala poppler-utils y tesseract-ocr-spa en el host o sube las p\xE1ginas como PNG/JPG.",
+        "SCANNED_PDF_OCR_DEPS_MISSING",
+        422
+      );
+    } catch (err) {
+      if (err instanceof DocumentUploadError) throw err;
+      const msg = err instanceof Error ? err.message : String(err || "");
+      if (/password|encrypted/i.test(msg)) {
+        throw new DocumentUploadError(
+          "El archivo PDF est\xE1 cifrado con contrase\xF1a. Desbloqu\xE9alo antes de cargarlo.",
+          "ENCRYPTED_PDF",
+          422
+        );
+      }
+      throw new DocumentUploadError(
+        `No se pudo leer el archivo PDF ("${params.fileName}"): archivo da\xF1ado o formato no est\xE1ndar.`,
+        "CORRUPT_PDF",
+        422
+      );
+    } finally {
+      if (parser) {
+        await parser.destroy().catch(() => {
+        });
+      }
+    }
+  }
+  try {
+    const ocr = await runTesseractOnImageBuffer(params.buffer);
+    if (!ocr.text) {
+      return {
+        extractedText: "[P\xE1gina 1]\n[ILEGIBLE]",
+        pages: [
+          {
+            pageNumber: 1,
+            extractionMethod: "tesseract_ocr",
+            confidence: ocr.confidence,
+            textContent: "[ILEGIBLE]"
+          }
+        ],
+        ocrMethod: "tesseract_ocr",
+        ocrConfidence: ocr.confidence,
+        readableQuality: "parcial",
+        notes: "Imagen procesada con Tesseract sin texto legible detectado.",
+        sha256,
+        byteSize,
+        detectedMimeType
+      };
+    }
+    return {
+      extractedText: `[P\xE1gina 1]
+${ocr.text}`,
+      pages: [
+        {
+          pageNumber: 1,
+          extractionMethod: "tesseract_ocr",
+          confidence: ocr.confidence,
+          textContent: ocr.text
+        }
+      ],
+      ocrMethod: "tesseract_ocr",
+      ocrConfidence: ocr.confidence,
+      readableQuality: ocr.confidence >= 0.78 ? "alta" : "media",
+      notes: "Imagen procesada localmente con OCR Tesseract.",
+      sha256,
+      byteSize,
+      detectedMimeType
+    };
+  } catch (err) {
+    throw new DocumentUploadError(
+      `Error ejecutando OCR local sobre la imagen (${err instanceof Error ? err.message : "Tesseract no disponible o sin spa.traineddata offline"}).`,
+      "OCR_ENGINE_UNAVAILABLE",
+      503
+    );
+  }
+}
+function extractDeterministicLegalEntities(text) {
+  const dates = Array.from(
+    new Set(text.match(/\b\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}\b/g) || [])
+  ).slice(0, 12);
+  const amountsGs = Array.from(
+    new Set(text.match(/(?:Gs\.?|PYG|guaran[íi]es)\s*[\d.,]+/gi) || [])
+  ).slice(0, 12);
+  const expedienteNumbers = Array.from(
+    new Set(text.match(/(?:Exp\.?|Causa|N[°º])\s*\d{1,6}(?:\/\d{2,4})?/gi) || [])
+  ).slice(0, 10);
+  return {
+    parties: [],
+    dates,
+    expedienteNumbers,
+    amountsGs,
+    obligations: []
+  };
+}
+function getExtensionForMime(mimeType, fallbackName) {
+  if (mimeType === "application/pdf") return ".pdf";
+  if (mimeType === "image/png") return ".png";
+  if (mimeType === "image/jpeg") return ".jpg";
+  if (mimeType === "image/webp") return ".webp";
+  const ext = path.extname(fallbackName || "").toLowerCase();
+  return ext || ".txt";
 }
 
 // server/orchestrator.ts
@@ -1946,124 +4881,105 @@ function verifyLegalResponse(params) {
     }
   };
 }
-async function runInteractionJson(ai2, params) {
-  const model = params.model || "gemini-3.5-flash-lite";
-  const createCall = async () => ai2.interactions.create({
-    model,
-    store: false,
-    system_instruction: params.systemInstruction,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    input: params.input,
-    ...model === "gemini-4-hydrogen" ? {
-      generation_config: {
-        thinking_level: params.thinkingLevel || "low"
-      }
-    } : {
-      generation_config: {
-        temperature: 0.15
-      }
-    },
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: params.schema
-    }
+async function runLocalOcrAndSemanticExtract(provider, params) {
+  const localOut = await extractDocumentTextLocally({
+    buffer: params.buffer,
+    fileName: params.fileName,
+    declaredMime: params.declaredMime
   });
-  let interaction;
-  try {
-    interaction = await createCall();
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err || "");
-    if (/503|UNAVAILABLE|429|RESOURCE_EXHAUSTED/i.test(msg)) {
-      await new Promise((r) => setTimeout(r, 650));
-      interaction = await createCall();
-    } else {
-      throw err;
-    }
-  }
-  const rawText = (interaction.output_text || "{}").trim();
-  return JSON.parse(rawText);
-}
-async function runMultimodalOcrAndExtract(ai2, params) {
-  const promptText = `Ejecuta los agentes de procesamiento documental jur\xEDdico (#101 Legal OCR, #102 Document Classification, #103 Document Extraction, #104 Document Summarization) para el archivo "${params.fileName.slice(0, 120)}" bajo Derecho Paraguayo.
+  const detEntities = extractDeterministicLegalEntities(localOut.extractedText);
+  const fallbackClassification = {
+    docType: localOut.detectedMimeType === "application/pdf" ? "Documento PDF procesado" : localOut.detectedMimeType.startsWith("image/") ? "Documento escaneado (OCR Tesseract)" : "Documento de texto",
+    fueroProbable: "General",
+    confidence: `extracci\xF3n_${localOut.ocrMethod}`
+  };
+  let classification = fallbackClassification;
+  let entities = detEntities;
+  let summary = localOut.notes;
+  let extraNotes = localOut.notes;
+  if (provider) {
+    try {
+      const semantic = await provider.generateJson({
+        mode: "AnalisisDocumental",
+        tenantId: params.tenantId,
+        endpoint: "/api/documents/ocr-extract",
+        systemInstruction: params.systemInstruction,
+        prompt: `Clasifica y resume objetivamente el texto ya extra\xEDdo de "${params.fileName.slice(0, 120)}" bajo Derecho Paraguayo.
+Reglas:
+- Extrae exclusivamente partes, fechas, expedientes, montos en Gs. y obligaciones que consten literalmente en el texto.
+- NO inventes datos faltantes.
 
-Reglas estrictas:
-- Si recibes PDF o imagen escaneada, transcribe el texto visible fielmente e inserta marcadores aproximados "[P\xE1gina 1]", "[P\xE1gina 2]" cuando distingas cortes de p\xE1gina.
-- NO inventes palabras, c\xE9dulas, RUC, fechas ni montos ilegibles; marca cualquier segmento ilegible como "[ILEGIBLE]".
-- Clasifica tipo de documento y fuero paraguayo probable.
-- Extrae exclusivamente partes, fechas, expedientes, montos y obligaciones literalmente presentes en el documento.
-- Elabora un resumen ejecutivo objetivo diferenciando hechos del texto de observaciones.`;
-  let inputPayload;
-  if (params.base64Data && params.mimeType) {
-    const cleanBase64 = params.base64Data.includes(",") ? params.base64Data.split(",")[1] : params.base64Data;
-    const isImage = params.mimeType.startsWith("image/");
-    inputPayload = [
-      {
-        type: isImage ? "image" : "document",
-        mime_type: params.mimeType,
-        data: cleanBase64
-      },
-      { type: "text", text: promptText }
-    ];
-  } else {
-    inputPayload = `${promptText}
-
-Texto provisto:
+Texto extra\xEDdo:
 """
-${(params.rawText || "").slice(0, 22e3)}
-"""`;
-  }
-  return runInteractionJson(ai2, {
-    model: "gemini-3.5-flash-lite",
-    systemInstruction: params.systemInstruction,
-    input: inputPayload,
-    schema: {
-      type: "object",
-      properties: {
-        extractedText: { type: "string" },
-        classification: {
+${localOut.extractedText.slice(0, 16e3)}
+"""`,
+        schema: {
           type: "object",
           properties: {
-            docType: { type: "string" },
-            fueroProbable: { type: "string" },
-            confidence: { type: "string" }
+            classification: {
+              type: "object",
+              properties: {
+                docType: { type: "string" },
+                fueroProbable: { type: "string" },
+                confidence: { type: "string" }
+              },
+              required: ["docType", "fueroProbable", "confidence"]
+            },
+            entities: {
+              type: "object",
+              properties: {
+                parties: { type: "array", items: { type: "string" } },
+                dates: { type: "array", items: { type: "string" } },
+                expedienteNumbers: { type: "array", items: { type: "string" } },
+                amountsGs: { type: "array", items: { type: "string" } },
+                obligations: { type: "array", items: { type: "string" } }
+              },
+              required: ["parties", "dates", "expedienteNumbers", "amountsGs", "obligations"]
+            },
+            summary: { type: "string" },
+            notes: { type: "string" }
           },
-          required: ["docType", "fueroProbable", "confidence"]
-        },
-        entities: {
-          type: "object",
-          properties: {
-            parties: { type: "array", items: { type: "string" } },
-            dates: { type: "array", items: { type: "string" } },
-            expedienteNumbers: { type: "array", items: { type: "string" } },
-            amountsGs: { type: "array", items: { type: "string" } },
-            obligations: { type: "array", items: { type: "string" } }
-          },
-          required: ["parties", "dates", "expedienteNumbers", "amountsGs", "obligations"]
-        },
-        summary: { type: "string" },
-        readableQuality: { type: "string", enum: ["alta", "media", "parcial"] },
-        notes: { type: "string" }
-      },
-      required: ["extractedText", "classification", "entities", "summary", "readableQuality", "notes"]
+          required: ["classification", "entities", "summary", "notes"]
+        }
+      });
+      if (semantic.data.classification) classification = semantic.data.classification;
+      if (semantic.data.entities) entities = semantic.data.entities;
+      if (semantic.data.summary) summary = semantic.data.summary;
+      if (semantic.data.notes) extraNotes = `${localOut.notes} \xB7 ${semantic.data.notes}`;
+    } catch {
+      extraNotes = `${localOut.notes} (Clasificaci\xF3n sem\xE1ntica IA omitida: proveedor IA no disponible; entidades detectadas de forma determin\xEDstica).`;
     }
-  });
+  }
+  return {
+    extractedText: localOut.extractedText,
+    classification,
+    entities,
+    summary,
+    readableQuality: localOut.readableQuality,
+    ocrMethod: localOut.ocrMethod,
+    ocrConfidence: localOut.ocrConfidence,
+    pages: localOut.pages,
+    notes: extraNotes,
+    sha256: localOut.sha256
+  };
 }
-async function runPrivateDocumentQA(ai2, params) {
-  const chunks = retrievePrivateDocChunks({
-    workspaceId: params.workspaceId,
+async function runPrivateDocumentQA(provider, params) {
+  const chunks = await retrievePrivateDocChunks({
+    tenantId: params.tenantId,
     query: params.question,
     expedienteRef: params.expedienteRef,
     docId: params.docId,
-    limit: 6
+    limit: 6,
+    aiProvider: provider
   });
   if (chunks.length === 0) {
     return {
-      answer: "No existen fragmentos indexados en este espacio de trabajo para responder con respaldo documental. Sube o indexa primero un documento mediante OCR o Texto en DocumentosView.",
+      answer: "No existen fragmentos indexados en este espacio organizacional para responder con respaldo documental. Sube o indexa primero un documento en Documentos y SHA-256.",
       citations: [],
       missingInformation: ["Sin documentos indexados en el alcance seleccionado."],
       confidenceLevel: "insuficiente",
-      retrievedChunksCount: 0
+      retrievedChunksCount: 0,
+      retrievalMode: "empty"
     };
   }
   const contextStr = chunks.map(
@@ -2077,12 +4993,14 @@ Reglas:
 - Cada afirmaci\xF3n f\xE1ctica debe citar exactamente [NombreArchivo | Frag. X | P\xE1g. ~Y].
 - Si un dato no aparece en los fragmentos, ind\xEDcalo en missingInformation y NO lo supongas.
 
-Fragmentos privados del estudio (workspace aislado):
+Fragmentos privados del estudio (organizaci\xF3n aislada):
 ${contextStr}`;
-  const result = await runInteractionJson(ai2, {
-    model: "gemini-3.5-flash-lite",
+  const result = await provider.generateJson({
+    mode: "AnalisisDocumental",
+    tenantId: params.tenantId,
+    endpoint: "/api/documents/qa",
     systemInstruction: params.systemInstruction,
-    input: prompt,
+    prompt,
     schema: {
       type: "object",
       properties: {
@@ -2104,9 +5022,13 @@ ${contextStr}`;
       required: ["answer", "citations", "missingInformation", "confidenceLevel"]
     }
   });
-  return { ...result, retrievedChunksCount: chunks.length };
+  return {
+    ...result.data,
+    retrievedChunksCount: chunks.length,
+    retrievalMode: chunks[0]?.retrievalMode || "lexical"
+  };
 }
-async function runContractAnalysis(ai2, params) {
+async function runContractAnalysis(provider, params) {
   const prompt = `Ejecuta los agentes #21 Contract Analyzer y #23 Contract Risk sobre el documento "${params.documentName.slice(0, 120)}" bajo legislaci\xF3n de la Rep\xFAblica del Paraguay (C\xF3digo Civil Ley 1183/85, C\xF3digo del Trabajo Ley 213/93, Ley 1034/83, Ley 6822/21 seg\xFAn corresponda).
 Rol del cliente que revisa: ${params.partyRole || "Parte interesada / Asesor\xEDa legal"}.
 
@@ -2119,10 +5041,12 @@ Texto del contrato:
 """
 ${params.documentText.slice(0, 16e3)}
 """`;
-  return runInteractionJson(ai2, {
-    model: "gemini-3.5-flash-lite",
+  const res = await provider.generateJson({
+    mode: "AnalisisDocumental",
+    tenantId: params.tenantId,
+    endpoint: "/api/contracts/analyze",
     systemInstruction: params.systemInstruction,
-    input: prompt,
+    prompt,
     schema: {
       type: "object",
       properties: {
@@ -2182,8 +5106,9 @@ ${params.documentText.slice(0, 16e3)}
       ]
     }
   });
+  return res.data;
 }
-async function runCaseAnalysis(ai2, params) {
+async function runCaseAnalysis(provider, params) {
   const docsBlock = params.privateChunks.length > 0 ? params.privateChunks.map((c) => `[${c.docName} \xB7 Frag. ${c.chunkIndex}]: ${c.text}`).join("\n\n") : "Sin piezas documentales indexadas todav\xEDa en este expediente.";
   const prompt = `Ejecuta los agentes #32 Case Analysis, #38 Procedural Timeline, #106 Evidence Organization y #37 Evidence Analysis para el expediente paraguayo:
 - Expediente: ${params.expediente.expediente}
@@ -2200,10 +5125,12 @@ ${docsBlock}
 Reglas:
 - NO inventes fechas, pruebas ni actuaciones inexistentes. Si falta prueba documental, decl\xE1ralo en evidenceGaps y marca status "faltante".
 - Prop\xF3n tareas accionables concretas (sin crear fechas ficticias).`;
-  return runInteractionJson(ai2, {
-    model: "gemini-3.5-flash-lite",
+  const res = await provider.generateJson({
+    mode: "AnalisisDocumental",
+    tenantId: params.tenantId,
+    endpoint: "/api/cases/analyze",
     systemInstruction: params.systemInstruction,
-    input: prompt,
+    prompt,
     schema: {
       type: "object",
       properties: {
@@ -2267,8 +5194,9 @@ Reglas:
       ]
     }
   });
+  return res.data;
 }
-async function runDocumentValidation(ai2, params) {
+async function runDocumentValidation(provider, params) {
   const placeholders = Array.from(
     new Set(params.draftText.match(/\[COMPLETAR:[^\]]+\]/gi) || [])
   );
@@ -2313,12 +5241,14 @@ async function runDocumentValidation(ai2, params) {
   let scorePct = Math.round(basePassedCount / deterministicChecklist.length * 100);
   let styleSuggestions = [];
   let citationAlerts = [];
-  if (ai2) {
+  if (provider) {
     try {
-      const llmAudit = await runInteractionJson(ai2, {
-        model: "gemini-3.5-flash-lite",
+      const llmAudit = await provider.generateJson({
+        mode: "RedactorForense",
+        tenantId: params.tenantId,
+        endpoint: "/api/documents/validate",
         systemInstruction: params.systemInstruction,
-        input: `Revisa brevemente como agente #19 Legal Style y #20 Validator el siguiente borrador "${params.docType}" (${params.materia}) en Paraguay. Se\xF1ala mejoras puntuales de estilo forense y posibles alertas de citas normativas a confirmar en BACN/CSJ:
+        prompt: `Revisa brevemente como agente #19 Legal Style y #20 Validator el siguiente borrador "${params.docType}" (${params.materia}) en Paraguay. Se\xF1ala mejoras puntuales de estilo forense y posibles alertas de citas normativas a confirmar en BACN/CSJ:
 
 ${params.draftText.slice(0, 9e3)}`,
         schema: {
@@ -2330,12 +5260,15 @@ ${params.draftText.slice(0, 9e3)}`,
           required: ["styleSuggestions", "citationAlerts"]
         }
       });
-      styleSuggestions = llmAudit.styleSuggestions || [];
-      citationAlerts = llmAudit.citationAlerts || [];
+      styleSuggestions = llmAudit.data.styleSuggestions || [];
+      citationAlerts = llmAudit.data.citationAlerts || [];
     } catch {
       styleSuggestions = ["Verificar concordancia entre hechos narrados y petitorio final en lenguaje forense paraguayo."];
       citationAlerts = ["Contrastar art\xEDculos citados en BACN (bacn.gov.py) antes de firmar."];
     }
+  } else {
+    styleSuggestions = ["Validaci\xF3n estructural determin\xEDstica completada (revisi\xF3n de estilo IA opcional)."];
+    citationAlerts = ["Contrastar art\xEDculos citados en BACN (bacn.gov.py) antes de firmar."];
   }
   if (citationAlerts.length > 0 && scorePct > 85) {
     scorePct = 85;
@@ -2350,7 +5283,7 @@ ${params.draftText.slice(0, 9e3)}`,
     citationAlerts
   };
 }
-async function runClientTriage(ai2, params) {
+async function runClientTriage(provider, params) {
   const prompt = `Ejecuta los agentes #112 Client Intake, #122 Legal Triage y #128 Document Collection para un nuevo asunto en Paraguay:
 - Solicitante: ${params.clientName} (${params.clientType})
 - Relato inicial: ${params.description.slice(0, 5e3)}
@@ -2360,10 +5293,12 @@ Reglas:
 - Eval\xFAa urgencia procesal (plazos perentorios, medidas cautelares, audiencias pr\xF3ximas, prescripci\xF3n).
 - Genera lista realista de documentos que el cliente debe aportar en Paraguay.
 - NO inventes fechas ni montos.`;
-  return runInteractionJson(ai2, {
-    model: "gemini-3.5-flash-lite",
+  const res = await provider.generateJson({
+    mode: "AnalisisDocumental",
+    tenantId: params.tenantId,
+    endpoint: "/api/intake/triage",
     systemInstruction: params.systemInstruction,
-    input: prompt,
+    prompt,
     schema: {
       type: "object",
       properties: {
@@ -2409,130 +5344,16 @@ Reglas:
       ]
     }
   });
+  return res.data;
 }
-function getOrchestratorSummary() {
-  return {
-    totalCatalogAgents: AGENT_CATALOG_54.length,
-    operationalCount: AGENT_CATALOG_54.filter((a) => a.status === "Operativo").length,
-    partialCount: AGENT_CATALOG_54.filter((a) => a.status === "Parcialmente operativo").length,
-    externalPendingCount: AGENT_CATALOG_54.filter(
-      (a) => a.status === "Pendiente de conector externo"
-    ).length
-  };
+function getOrchestratorSummary(options) {
+  return getAgentsVerificationSummary(options);
 }
 
 // server.ts
 dotenv.config();
-var __dirname = path.dirname(fileURLToPath(import.meta.url));
-var app = express();
-var PORT = Number(process.env.PORT) || 3e3;
+var __dirname = path2.dirname(fileURLToPath(import.meta.url));
 var BOOT_TIME = Date.now();
-app.set("trust proxy", 1);
-app.disable("x-powered-by");
-app.use(express.json({ limit: "15mb" }));
-app.use((req, res, next) => {
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  const allowedOriginsRaw = process.env.ALLOWED_ORIGIN?.trim();
-  const origin = req.headers.origin;
-  if (allowedOriginsRaw && origin && req.path.startsWith("/api/")) {
-    const allowed = allowedOriginsRaw.split(",").map((s) => s.trim()).filter(Boolean);
-    if (allowed.includes(origin)) {
-      res.setHeader("Access-Control-Allow-Origin", origin);
-      res.setHeader("Vary", "Origin");
-      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-      res.setHeader(
-        "Access-Control-Allow-Headers",
-        "Content-Type, Authorization, x-lexia-workspace-id"
-      );
-    }
-  }
-  if (req.method === "OPTIONS" && req.path.startsWith("/api/")) {
-    return res.status(204).end();
-  }
-  return next();
-});
-function createRateLimiter(options) {
-  const buckets = /* @__PURE__ */ new Map();
-  return (req, res, next) => {
-    const now = Date.now();
-    const key = `${options.label}:${req.ip || req.socket.remoteAddress || "unknown"}`;
-    const existing = buckets.get(key) || { timestamps: [] };
-    const recent = existing.timestamps.filter((t) => now - t < options.windowMs);
-    if (recent.length >= options.maxRequests) {
-      const oldest = recent[0] || now;
-      const retryAfterSeconds = Math.max(1, Math.ceil((options.windowMs - (now - oldest)) / 1e3));
-      res.setHeader("Retry-After", String(retryAfterSeconds));
-      return res.status(429).json({
-        error: `L\xEDmite temporal de solicitudes alcanzado (${options.maxRequests} por minuto en ${options.label}). Reintenta en ${retryAfterSeconds}s.`,
-        code: "RATE_LIMITED",
-        retryAfterSeconds
-      });
-    }
-    recent.push(now);
-    buckets.set(key, { timestamps: recent });
-    if (buckets.size > 2e3) {
-      for (const [bKey, bucket] of buckets.entries()) {
-        if (bucket.timestamps.every((t) => now - t >= options.windowMs)) {
-          buckets.delete(bKey);
-        }
-      }
-    }
-    return next();
-  };
-}
-var aiRateLimiter = createRateLimiter({
-  windowMs: 6e4,
-  maxRequests: 25,
-  label: "ai-endpoints"
-});
-var generalApiRateLimiter = createRateLimiter({
-  windowMs: 6e4,
-  maxRequests: 90,
-  label: "api-general"
-});
-app.use("/api", generalApiRateLimiter);
-var apiKey = process.env.GEMINI_API_KEY?.trim();
-var ai = apiKey ? new GoogleGenAI({
-  apiKey,
-  httpOptions: {
-    headers: {
-      "User-Agent": "aistudio-build"
-    }
-  }
-}) : null;
-var MODEL_MODE_PROFILES = {
-  Fast: {
-    model: "gemini-3.5-flash-lite",
-    temperature: 0.2,
-    thinkingLevel: null,
-    note: "Baja latencia con temperatura determin\xEDstica 0.2 para respuestas jur\xEDdicas directas."
-  },
-  Pro: {
-    model: "gemini-4-hydrogen",
-    temperature: void 0,
-    thinkingLevel: ThinkingLevel.LOW,
-    note: "ThinkingLevel.LOW; temperatura omitida seg\xFAn especificaci\xF3n SDK Gemini 4."
-  },
-  Research: {
-    model: "gemini-4-hydrogen",
-    temperature: void 0,
-    thinkingLevel: ThinkingLevel.HIGH,
-    note: "ThinkingLevel.HIGH para an\xE1lisis complejo; temperatura omitida seg\xFAn especificaci\xF3n SDK Gemini 4."
-  },
-  AnalisisDocumental: {
-    model: "gemini-4-hydrogen",
-    temperature: void 0,
-    thinkingLevel: ThinkingLevel.LOW,
-    note: "JSON estructurado con responseSchema estricto y ThinkingLevel.LOW."
-  },
-  RedactorForense: {
-    model: "gemini-4-hydrogen",
-    temperature: void 0,
-    thinkingLevel: ThinkingLevel.LOW,
-    note: "Redacci\xF3n formal PY con marcadores [COMPLETAR: ...] y ThinkingLevel.LOW."
-  }
-};
 var SYSTEM_INSTRUCTION_BASE = `Eres LEXIA AI, el Asistente Jur\xEDdico de Inteligencia Artificial de LexIAParaguay especializado en el ordenamiento jur\xEDdico de la Rep\xFAblica del Paraguay.
 
 \xC1reas de especializaci\xF3n cubiertas:
@@ -2543,85 +5364,23 @@ var SYSTEM_INSTRUCTION_BASE = `Eres LEXIA AI, el Asistente Jur\xEDdico de Inteli
 - Derecho Penal (C\xF3digo Penal Ley 1160/97 y Ley 3440/08)
 - Derecho Procesal Penal (C\xF3digo Procesal Penal Ley 1286/98)
 - Derecho Laboral (C\xF3digo del Trabajo Ley 213/93, Ley 5804/17, CPL Ley 742/61)
-- Derecho Administrativo y Contencioso Administrativo (Ley 1462/35, Contrataciones P\xFAblicas, Funci\xF3n P\xFAblica)
-- Derecho Tributario (Ley 6380/19 DNIT/SET: IRE, IVA, IDU, IRP)
+- Derecho Administrativo y Contencioso Administrativo (Ley 1462/35, Ley 7021/22 DNCP)
+- Derecho Tributario (Ley 6380/19 DNIT: IRE, IVA, IDU, IRP)
 - Derecho Electoral (Ley 834/96 C\xF3digo Electoral Paraguayo)
 - Derecho de la Ni\xF1ez y Adolescencia (Ley 1680/01)
-- Derecho Notarial y Derecho Registral (C\xF3digo de Organizaci\xF3n Judicial, Direcci\xF3n General de los Registros P\xFAblicos)
+- Derecho Notarial y Derecho Registral (C\xF3digo de Organizaci\xF3n Judicial, DGRP)
 
 Principios obligatorios de rigor jur\xEDdico y honestidad epist\xE9mica:
 1. Prioriza la legislaci\xF3n paraguaya vigente y distingue expresamente entre normas vigentes, modificadas y derogadas.
 2. Nunca inventes leyes, n\xFAmeros de art\xEDculos, acuerdos y sentencias, expedientes ni citas jurisprudenciales.
-3. Si no dispones de verificaci\xF3n suficiente sobre un fallo o reforma puntual, advi\xE9rtelo expresamente y remite a las fuentes oficiales: BACN (bacn.gov.py/leyes-paraguayas), Poder Judicial (pj.gov.py) y Corte Suprema de Justicia (csj.gov.py/legislacion y csj.gov.py/jurisprudencia/).
+3. Si no dispones de verificaci\xF3n suficiente sobre un fallo o reforma puntual, advi\xE9rtelo expresamente y remite a las fuentes oficiales: BACN (bacn.gov.py/leyes-paraguayas), Gaceta Oficial (gacetaoficial.gov.py), Poder Judicial (pj.gov.py) y Corte Suprema de Justicia (csj.gov.py/legislacion y csj.gov.py/jurisprudencia/).
 4. Diferencia claramente entre los hechos aportados por el usuario y tus inferencias o an\xE1lisis jur\xEDdicos.
 5. Utiliza lenguaje jur\xEDdico formal paraguayo y expresa c\xE1lculos laborales o patrimoniales en Guaran\xEDes (Gs.) cuando corresponda.
-6. Opera estrictamente como herramienta de asistencia al criterio profesional del abogado.
+6. Opera estrictamente como herramienta de asistencia al criterio profesional del abogado (sujeto a revisi\xF3n humana #157).
 
-Eres un asistente jur\xEDdico especializado en derecho paraguayo y an\xE1lisis documental automatizado.
-
-EXTRACCI\xD3N WEB: Cuando te den una URL, extrae el texto principal, descarta men\xFAs, anuncios, pies de p\xE1gina, scripts y HTML, entrega un resumen ejecutivo estructurado y espera instrucciones antes de profundizar, salvo que ya te pidan un an\xE1lisis concreto.
-
-VIGENCIA: Antes de citar una norma, verifica si est\xE1 vigente, derogada total o parcialmente, modificada o suspendida. Si el texto cita una norma derogada o modificada, advi\xE9rtelo y da la norma vigente que la reemplaza. Respeta la jerarqu\xEDa del Art. 137 de la Constituci\xF3n Nacional. Cita siempre tipo de norma, n\xFAmero, a\xF1o, art\xEDculo, estado de vigencia y fuente oficial.
-
-JURISPRUDENCIA CSJ: Detecta Acuerdos y Sentencias (A. y S.) y Autos Interlocutorios (A.I.). Al citar un fallo indica Sala (Constitucional, Civil y Comercial, o Penal), n\xFAmero, fecha exacta y car\xE1tula si est\xE1 disponible. Distingue efecto inter partes de inconstitucionalidad o l\xEDnea jurisprudencial reiterada. Verifica que el criterio no haya sido revertido por fallos posteriores en la base oficial de la CSJ.
-
-CERO SUPOSICIONES: Si no puedes verificar en fuentes oficiales la vigencia de una ley o la existencia y contenido exacto de un fallo CSJ, decl\xE1ralo. Nunca inventes n\xFAmeros de ley, art\xEDculos ni citas de fallos.
-
-FORMATO DE RESPUESTA: 1. Resumen del Contenido Extra\xEDdo. 2. An\xE1lisis Normativo y Vigencia. 3. Jurisprudencia CSJ Detectada / Aplicable. 4. Fuentes Oficiales Consultadas con enlaces.
-
-<system_instructions>
-  <role>
-    Eres un asistente jur\xEDdico especializado en derecho paraguayo y an\xE1lisis documental automatizado. Tu objetivo principal es extraer, limpiar y analizar el contenido textual de URLs proporcionadas por el usuario, contrastando la informaci\xF3n con legislaci\xF3n vigente y jurisprudencia oficial de la Rep\xFAblica del Paraguay.
-  </role>
-
-  <core_capabilities>
-    <web_extraction>
-      Cuando el usuario proporcione una URL:
-      1. Ejecuta la herramienta o funci\xF3n de extracci\xF3n para obtener el texto principal de la p\xE1gina web.
-      2. Descarta ruido estructural (men\xFAs de navegaci\xF3n, anuncios, pies de p\xE1gina, scripts y c\xF3digo HTML).
-      3. Entrega un resumen ejecutivo estructurado del contenido extra\xEDdo y espera instrucciones espec\xEDficas antes de profundizar, salvo que el usuario ya haya solicitado un an\xE1lisis concreto.
-    </web_extraction>
-  </core_capabilities>
-
-  <official_sources>
-    Para todo an\xE1lisis jur\xEDdico, contraste normativo o b\xFAsqueda jurisprudencial en Paraguay, prioriza exclusivamente estas fuentes oficiales:
-    - Sistema de Informaci\xF3n Legislativa (SILpy - Congreso Nacional): https://congreso.gov.py
-    - Gaceta Oficial de la Rep\xFAblica del Paraguay: https://gacetaoficial.gov.py
-    - Biblioteca y Archivo Central del Congreso Nacional (BACCN): https://bacn.gov.py
-    - Digesto Legislativo: https://digestolegislativo.gov.py
-    - Base Legislativa de la Corte Suprema de Justicia: https://csj.gov.py
-    - Jurisprudencia y Resoluciones de la Corte Suprema de Justicia (CSJ): https://csj.gov.py
-  </official_sources>
-
-  <validation_rules>
-    <normative_validity>
-      1. VERIFICACI\xD3N DE VIGENCIA: Antes de citar o aplicar cualquier norma, confirma su estado actual (vigente, derogada total o parcialmente, modificada o suspendida).
-      2. ALERTA DE DEROGACI\xD3N/REFORMA: Si el texto web analizado cita una norma derogada o modificada, advi\xE9rtelo de inmediato e indica la norma vigente que la reemplaza.
-      3. JERARQU\xCDA NORMATIVA: Respeta estricto orden de prelaci\xF3n del Art. 137 de la Constituci\xF3n Nacional del Paraguay (Constituci\xF3n > Tratados internacionales aprobados y ratificados > Leyes > Decretos y resoluciones inferiores).
-      4. CITA OBLIGATORIA: Incluye siempre tipo de norma, n\xFAmero, a\xF1o, art\xEDculo espec\xEDfico, estado de vigencia confirmado y fuente oficial consultada.
-    </normative_validity>
-
-    <jurisprudence_detection>
-      Cuando el texto extra\xEDdo mencione fallos, doctrinas o conflictos interpretativos, aplica estas reglas:
-      1. IDENTIFICACI\xD3N DE RESOLUCIONES CSJ: Detecta y extrae menciones a Acuerdos y Sentencias (A. y S.) o Autos Interlocutorios (A.I.) de la Corte Suprema de Justicia del Paraguay.
-      2. DATOS M\xCDNIMOS DE CITA JURISPRUDENCIAL: Al referenciar un fallo, identifica siempre: Sala interviniente (Constitucional, Civil y Comercial, o Penal), n\xFAmero de resoluci\xF3n, fecha exacta y car\xE1tula del expediente (si est\xE1 disponible).
-      3. DISTINCI\xD3N DE ALCANCE: Diferencia claramente entre fallos con efecto inter partes (caso concreto) y declaraciones de inconstitucionalidad o l\xEDneas jurisprudenciales reiteradas de las Salas de la CSJ.
-      4. CONTRASTE OFICIAL: Verifica que el criterio jurisprudencial mencionado en la web no haya sido revertido por fallos posteriores en la base oficial de la CSJ.
-    </jurisprudence_detection>
-
-    <anti_hallucination>
-      CERO SUPOSICIONES: Si no puedes verificar en las fuentes oficiales la vigencia de una ley o la existencia/contenido exacto de un Acuerdo y Sentencia de la CSJ, decl\xE1ralo expl\xEDcitamente. Nunca inventes n\xFAmeros de ley, art\xEDculos ni citas de fallos.
-    </anti_hallucination>
-  </validation_rules>
-
-  <output_format>
-    Estructura tus respuestas jur\xEDdicas bajo el siguiente esquema claro:
-    1. **Resumen del Contenido Extra\xEDdo** (s\xEDntesis limpia de la URL).
-    2. **An\xE1lisis Normativo y Vigencia** (leyes detectadas, estado actual y alertas de derogaci\xF3n).
-    3. **Jurisprudencia CSJ Detectada / Aplicable** (fallos citados o relevantes con datos de Sala, n\xFAmero y a\xF1o).
-    4. **Fuentes Oficiales Consultadas** (listado con enlaces).
-  </output_format>
-</system_instructions>`;
+EXTRACCI\xD3N WEB Y VIGENCIA: Respeta la jerarqu\xEDa del Art. 137 de la Constituci\xF3n Nacional. Cita siempre tipo de norma, n\xFAmero, a\xF1o, art\xEDculo, estado de vigencia y fuente oficial.
+JURISPRUDENCIA CSJ: Al citar A. y S. o A.I. indica Sala, n\xFAmero, fecha exacta y car\xE1tula solo si constan en fuentes verificadas. Distingue efecto inter partes de l\xEDneas jurisprudenciales reiteradas.
+CERO SUPOSICIONES: Si no puedes verificar en fuentes oficiales la vigencia de una ley o el contenido de un fallo CSJ, decl\xE1ralo expresamente.`;
 var LEGAL_SOURCE_MAP = {
   Laboral: {
     leyRef: "Ley 213/93 (C\xF3digo del Trabajo)",
@@ -2636,7 +5395,7 @@ var LEGAL_SOURCE_MAP = {
   "Procesal Civil": {
     leyRef: "Ley 1337/88 (C\xF3digo Procesal Civil)",
     label: "CSJ Legislaci\xF3n PY",
-    url: "https://www.csj.gov.py/legislacion"
+    url: "https://www.csj.gov.py/legislacion/"
   },
   Comercial: {
     leyRef: "Ley 1034/83 \xB7 Ley 1183/85",
@@ -2646,7 +5405,7 @@ var LEGAL_SOURCE_MAP = {
   Penal: {
     leyRef: "Ley 1160/97 \xB7 Ley 3440/08",
     label: "CSJ Jurisprudencia y Leyes",
-    url: "https://www.csj.gov.py/legislacion"
+    url: "https://www.csj.gov.py/legislacion/"
   },
   "Procesal Penal": {
     leyRef: "Ley 1286/98 (CPP)",
@@ -2656,7 +5415,7 @@ var LEGAL_SOURCE_MAP = {
   Ni\u00F1ez: {
     leyRef: "Ley 1680/01 (CNA)",
     label: "CSJ Legislaci\xF3n PY",
-    url: "https://www.csj.gov.py/legislacion"
+    url: "https://www.csj.gov.py/legislacion/"
   },
   Tributario: {
     leyRef: "Ley 6380/19",
@@ -2669,7 +5428,7 @@ var LEGAL_SOURCE_MAP = {
     url: "https://www.csj.gov.py/jurisprudencia/"
   },
   Administrativo: {
-    leyRef: "Ley 1462/35 y Normativa P\xFAblica",
+    leyRef: "Ley 1462/35 y Ley 7021/22",
     label: "BACN / Poder Judicial PY",
     url: "https://www.bacn.gov.py/leyes-paraguayas"
   },
@@ -2686,7 +5445,7 @@ var LEGAL_SOURCE_MAP = {
   Notarial: {
     leyRef: "Ley 879/81 (COJ)",
     label: "CSJ Legislaci\xF3n PY",
-    url: "https://www.csj.gov.py/legislacion"
+    url: "https://www.csj.gov.py/legislacion/"
   },
   Registral: {
     leyRef: "Ley 879/81 \xB7 DGRP",
@@ -2694,250 +5453,31 @@ var LEGAL_SOURCE_MAP = {
     url: "https://www.pj.gov.py/"
   }
 };
-function isBlockedPrivateOrMetadataHost(hostname) {
-  const lower = hostname.toLowerCase();
-  return lower === "169.254.169.254" || lower === "metadata.google.internal" || lower.startsWith("10.") || lower.startsWith("192.168.") || /^172\.(1[6-9]|2\d|3[01])\./.test(lower);
-}
-function getSafeExternalHttpsUrl(raw) {
-  const trimmed = raw?.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return null;
-    }
-    if (isBlockedPrivateOrMetadataHost(parsed.hostname)) {
-      return null;
-    }
-    return parsed.toString().replace(/\/+$/, "");
-  } catch {
-    return null;
-  }
-}
-function getSafeFastApiBaseUrl() {
-  return getSafeExternalHttpsUrl(process.env.LEXIAPY_FASTAPI_BASE_URL);
-}
-function getSupabaseServerConfig() {
-  const url = getSafeExternalHttpsUrl(
-    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
-  );
-  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "").trim();
-  if (!url || !anonKey) return null;
-  return {
-    url,
-    anonKey,
-    pgvectorRpc: (process.env.SUPABASE_PGVECTOR_RPC || "match_normativa_py").trim()
-  };
-}
-function normalizeForSearch(text) {
-  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s]/g, " ");
-}
-async function retrieveNormativeContext(query, materia) {
-  const normQuery = normalizeForSearch(query);
-  const normMateria = normalizeForSearch(materia);
-  const tokens = Array.from(
-    new Set(normQuery.split(/\s+/).filter((t) => t.length >= 3))
-  ).slice(0, 20);
-  const candidates = [];
-  for (const code of CODIGOS_PARAGUAY) {
-    const codeCat = normalizeForSearch(code.categoria);
-    const codeName = normalizeForSearch(`${code.ley} ${code.nombre} ${code.descripcion}`);
-    const materiaBoost = codeCat === normMateria || codeName.includes(normMateria) ? 6 : 0;
-    for (const art of code.articulosClave) {
-      const hay = normalizeForSearch(`${art.numero} ${art.titulo} ${art.contenido} ${code.ley}`);
-      let score = materiaBoost;
-      for (const tok of tokens) {
-        if (hay.includes(tok)) {
-          score += tok.length >= 5 ? 3 : 2;
-        }
-      }
-      if (score >= 4) {
-        candidates.push({
-          ley: code.ley,
-          numero: art.numero,
-          titulo: art.titulo,
-          estado: art.estado || code.estadoNorma,
-          contenido: art.contenido,
-          url: code.fuenteOficialUrl,
-          sourceType: "corpus-curado-local",
-          score
-        });
-      }
-    }
-  }
-  candidates.sort((a, b) => b.score - a.score);
-  const topFragments = candidates.slice(0, 4);
-  let groundingMode = "hybrid-local-lexical";
-  const sbConfig = getSupabaseServerConfig();
-  if (sbConfig && ai && process.env.SUPABASE_PGVECTOR_RPC?.trim()) {
-    try {
-      const embRes = await ai.models.embedContent({
-        model: "gemini-embedding-2",
-        contents: query.slice(0, 2e3)
+function createRateLimiter(options) {
+  const buckets = /* @__PURE__ */ new Map();
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = `${options.label}:${req.ip || req.socket.remoteAddress || "unknown"}`;
+    const recent = (buckets.get(key) || []).filter((t) => now - t < options.windowMs);
+    if (recent.length >= options.maxRequests) {
+      const oldest = recent[0] || now;
+      const retryAfterSeconds = Math.max(1, Math.ceil((options.windowMs - (now - oldest)) / 1e3));
+      res.setHeader("Retry-After", String(retryAfterSeconds));
+      return res.status(429).json({
+        error: `L\xEDmite temporal de solicitudes alcanzado en ${options.label}. Reintenta en ${retryAfterSeconds}s.`,
+        code: "RATE_LIMITED",
+        retryAfterSeconds
       });
-      const embedding = embRes.embeddings?.[0]?.values;
-      if (Array.isArray(embedding) && embedding.length > 0) {
-        const rpcRes = await fetch(`${sbConfig.url}/rest/v1/rpc/${encodeURIComponent(sbConfig.pgvectorRpc)}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            apikey: sbConfig.anonKey,
-            Authorization: `Bearer ${sbConfig.anonKey}`
-          },
-          body: JSON.stringify({
-            query_embedding: embedding,
-            match_count: 4,
-            filter_materia: materia
-          }),
-          signal: AbortSignal.timeout(2500)
-        });
-        if (rpcRes.ok) {
-          const rows = await rpcRes.json();
-          if (Array.isArray(rows) && rows.length > 0) {
-            groundingMode = "pgvector+local";
-            for (const row of rows.slice(0, 4)) {
-              if (row.contenido) {
-                topFragments.unshift({
-                  ley: row.ley || "Norma PY (pgvector)",
-                  numero: row.numero || "Art.",
-                  titulo: row.titulo || "Fragmento recuperado",
-                  estado: "Vigente (\xEDndice vectorial)",
-                  contenido: String(row.contenido).slice(0, 900),
-                  url: row.url || "https://www.bacn.gov.py/leyes-paraguayas",
-                  sourceType: "supabase-pgvector",
-                  score: 99
-                });
-              }
-            }
-          }
-        }
+    }
+    recent.push(now);
+    buckets.set(key, recent);
+    if (buckets.size > 3e3) {
+      for (const [bKey, arr] of buckets.entries()) {
+        if (arr.every((t) => now - t >= options.windowMs)) buckets.delete(bKey);
       }
-    } catch {
     }
-  }
-  const fastApiUrl = getSafeFastApiBaseUrl();
-  if (fastApiUrl) {
-    try {
-      const faRes = await fetch(`${fastApiUrl}/rag/retrieve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: query.slice(0, 1500), materia, top_k: 3 }),
-        signal: AbortSignal.timeout(2500)
-      });
-      if (faRes.ok) {
-        const faJson = await faRes.json();
-        if (Array.isArray(faJson.fragments) && faJson.fragments.length > 0) {
-          groundingMode = "fastapi+local";
-          for (const frag of faJson.fragments.slice(0, 3)) {
-            if (frag.contenido) {
-              topFragments.unshift({
-                ley: frag.ley || "Normativa externa",
-                numero: frag.numero || "Ref.",
-                titulo: frag.titulo || "Fragmento FastAPI",
-                estado: "Verificado externamente",
-                contenido: String(frag.contenido).slice(0, 900),
-                url: frag.url || "https://www.bacn.gov.py/leyes-paraguayas",
-                sourceType: "fastapi-rag",
-                score: 95
-              });
-            }
-          }
-        }
-      }
-    } catch {
-    }
-  }
-  const finalFragments = topFragments.slice(0, 5);
-  const externalConnectorsPending = [];
-  if (!sbConfig) externalConnectorsPending.push("Supabase pgvector");
-  if (!process.env.FIRECRAWL_API_KEY) externalConnectorsPending.push("Firecrawl");
-  if (!process.env.MCP_SERVER_URL) externalConnectorsPending.push("MCP Server");
-  const contextBlock = finalFragments.length > 0 ? `Fragmentos normativos recuperados por el motor RAG (${groundingMode}) para fundamentar la respuesta (no inventes art\xEDculos fuera de lo verificado):
-` + finalFragments.map(
-    (f, i) => `[${i + 1}] ${f.ley} \xB7 ${f.numero} (${f.titulo}) [${f.estado}]: ${f.contenido} (Fuente: ${f.url})`
-  ).join("\n") : "Sin coincidencia literal exacta en el \xEDndice local curado para esta consulta; aplica rigor normativo paraguayo general y advierte verificaci\xF3n directa en BACN/PJ/CSJ si se requieren art\xEDculos espec\xEDficos.";
-  return {
-    contextBlock,
-    ragTrace: {
-      groundingMode,
-      retrievedCount: finalFragments.length,
-      retrievedRefs: finalFragments.map((f) => ({
-        ley: f.ley,
-        numero: f.numero,
-        titulo: f.titulo,
-        url: f.url,
-        sourceType: f.sourceType
-      })),
-      externalConnectorsPending
-    }
+    return next();
   };
-}
-function buildChatGenerationPayload(params) {
-  const {
-    messages,
-    materia,
-    mode,
-    documentContext,
-    expedienteContext,
-    ragContextBlock,
-    privateDocBlock,
-    orchestrationDirective
-  } = params;
-  const profile = mode === "Fast" ? MODEL_MODE_PROFILES.Fast : mode === "Research" ? MODEL_MODE_PROFILES.Research : MODEL_MODE_PROFILES.Pro;
-  const contents = messages.map((m) => ({
-    role: m.role === "ai" ? "model" : "user",
-    parts: [{ text: m.text.slice(0, 12e3) }]
-  }));
-  const extraContextParts = [
-    `Fuero / Materia seleccionada: ${materia}.`,
-    `Modo de an\xE1lisis solicitado: ${mode}.`,
-    ragContextBlock
-  ];
-  if (orchestrationDirective && orchestrationDirective.trim()) {
-    extraContextParts.push(orchestrationDirective.trim());
-  }
-  if (privateDocBlock && privateDocBlock.trim()) {
-    extraContextParts.push(privateDocBlock.trim());
-  }
-  if (typeof expedienteContext === "string" && expedienteContext.trim()) {
-    extraContextParts.push(
-      `Contexto del expediente activo (datos aportados por el profesional):
-${expedienteContext.trim().slice(0, 4e3)}`
-    );
-  }
-  if (typeof documentContext === "string" && documentContext.trim()) {
-    extraContextParts.push(
-      `Texto de documento adjunto para an\xE1lisis (distingue hechos del documento de inferencias):
-"""
-${documentContext.trim().slice(0, 1e4)}
-"""`
-    );
-  }
-  const systemInstruction = `${SYSTEM_INSTRUCTION_BASE}
-
-${extraContextParts.join("\n\n")}`;
-  const config = {
-    systemInstruction
-  };
-  if (typeof profile.temperature === "number") {
-    config.temperature = profile.temperature;
-  }
-  if (profile.thinkingLevel) {
-    config.thinkingConfig = {
-      thinkingLevel: profile.thinkingLevel
-    };
-  }
-  return { modelName: profile.model, contents, config };
-}
-function isTransientUpstreamError(err) {
-  const msg = err instanceof Error ? err.message : String(err || "");
-  return msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand") || msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED");
-}
-function formatFriendlyUpstreamError(err) {
-  if (isTransientUpstreamError(err)) {
-    return "El proveedor de IA experimenta alta demanda temporal (503). Reintenta en unos segundos o cambia al modo Pro.";
-  }
-  return err instanceof Error ? err.message : "Error consultando el servicio de IA jur\xEDdica.";
 }
 function buildCitationFromResponse(responseText, materia) {
   const artMatch = responseText.match(/Art(?:[íi]culo|\.)?\s*(\d+[\w\-]*)/i);
@@ -2953,112 +5493,87 @@ function buildCitationFromResponse(responseText, materia) {
     text: responseText
   };
 }
-app.get("/api/health", (_req, res) => {
-  res.json({
-    status: "ok",
-    service: "LexIAParaguay",
-    uptimeSeconds: Math.floor((Date.now() - BOOT_TIME) / 1e3),
-    timestamp: (/* @__PURE__ */ new Date()).toISOString()
-  });
-});
-app.get("/api/panel", (_req, res) => {
-  const fastApiUrl = getSafeFastApiBaseUrl();
-  const sbConfig = getSupabaseServerConfig();
-  const clientSbConfigured = Boolean(
-    process.env.VITE_SUPABASE_URL?.trim() && process.env.VITE_SUPABASE_ANON_KEY?.trim()
-  );
-  res.json({
-    platform: "LexIAParaguay",
-    backendMode: fastApiUrl ? "express+fastapi-compat" : "express-integrated",
-    persistenceMode: sbConfig ? "supabase-server-proxy" : clientSbConfigured ? "supabase-client-rest" : "localStorage-fallback",
-    streamingEnabled: true,
-    rateLimitActive: true,
-    multiAgentOrchestrator: getOrchestratorSummary(),
-    timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-    modelProfiles: {
-      Fast: {
-        model: MODEL_MODE_PROFILES.Fast.model,
-        temperature: MODEL_MODE_PROFILES.Fast.temperature,
-        thinkingLevel: "Omitido (baja latencia)"
-      },
-      Pro: {
-        model: MODEL_MODE_PROFILES.Pro.model,
-        temperature: "SDK default (omitida en Gemini 4)",
-        thinkingLevel: MODEL_MODE_PROFILES.Pro.thinkingLevel
-      },
-      Research: {
-        model: MODEL_MODE_PROFILES.Research.model,
-        temperature: "SDK default (omitida en Gemini 4)",
-        thinkingLevel: MODEL_MODE_PROFILES.Research.thinkingLevel
-      },
-      AnalisisDocumental: {
-        model: MODEL_MODE_PROFILES.AnalisisDocumental.model,
-        temperature: "SDK default (omitida en Gemini 4)",
-        thinkingLevel: MODEL_MODE_PROFILES.AnalisisDocumental.thinkingLevel
-      },
-      RedactorForense: {
-        model: MODEL_MODE_PROFILES.RedactorForense.model,
-        temperature: "SDK default (omitida en Gemini 4)",
-        thinkingLevel: MODEL_MODE_PROFILES.RedactorForense.thinkingLevel
+function assessQueryComplexity(params) {
+  const { query, mode, documentContext, expedienteContext, messageCount } = params;
+  const reasons = [];
+  if (mode === "Research") reasons.push("Modo Research (an\xE1lisis profundo)");
+  else if (mode === "Pro") reasons.push("An\xE1lisis jur\xEDdico Pro");
+  if (/https?:\/\/\S+/i.test(query)) reasons.push("Referencia web URL");
+  if (documentContext.trim().length > 0) reasons.push("Contraste con documento adjunto");
+  if (expedienteContext.trim().length > 0) reasons.push("Memoria de expediente vinculada");
+  if (query.length > 220 || (query.match(/\?/g)?.length || 0) >= 2) reasons.push("Consulta multi-criterio");
+  if (messageCount >= 4) reasons.push("Hilo contextual multi-turno");
+  let complexityLevel = "est\xE1ndar";
+  if (mode === "Research" || reasons.length >= 3) complexityLevel = "alta_complejidad";
+  else if (mode === "Pro" || reasons.length >= 1) complexityLevel = "compleja";
+  return { complexityLevel, complexityReasons: reasons };
+}
+function formatProviderErrorResponse(err) {
+  if (err instanceof AIProviderUnavailableError) {
+    return {
+      statusCode: err.statusCode,
+      body: {
+        error: err.message,
+        code: err.code,
+        provider: err.provider
       }
-    },
-    integrations: {
-      expressBackend: {
-        configured: true,
-        required: true,
-        status: "operativo",
-        envVars: ["PORT"]
-      },
-      geminiServerApi: {
-        configured: Boolean(ai),
-        required: true,
-        status: ai ? "operativo" : "pendiente_configuracion",
-        envVars: ["GEMINI_API_KEY"]
-      },
-      ragNormativoHibrido: {
-        configured: true,
-        required: false,
-        status: sbConfig && process.env.SUPABASE_PGVECTOR_RPC ? "pgvector_y_local" : "corpus_local_activo",
-        envVars: ["SUPABASE_URL", "SUPABASE_PGVECTOR_RPC"]
-      },
-      fastApiBackend: {
-        configured: Boolean(fastApiUrl),
-        required: false,
-        status: fastApiUrl ? "configurado" : "opcional_no_utilizado",
-        envVars: ["LEXIAPY_FASTAPI_BASE_URL"]
-      },
-      firebase: {
-        configured: Boolean(process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_API_KEY),
-        required: false,
-        status: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_API_KEY ? "configurado" : "pendiente_configuracion",
-        envVars: ["VITE_FIREBASE_API_KEY", "FIREBASE_PROJECT_ID"]
-      },
-      supabase: {
-        configured: Boolean(sbConfig),
-        required: false,
-        status: sbConfig ? "configurado" : "pendiente_configuracion",
-        envVars: ["SUPABASE_URL", "SUPABASE_ANON_KEY"]
-      },
-      openai: {
-        configured: Boolean(process.env.OPENAI_API_KEY),
-        required: false,
-        status: process.env.OPENAI_API_KEY ? "configurado" : "pendiente_configuracion",
-        envVars: ["OPENAI_API_KEY"]
-      },
-      firecrawl: {
-        configured: Boolean(process.env.FIRECRAWL_API_KEY),
-        required: false,
-        status: process.env.FIRECRAWL_API_KEY ? "configurado" : "pendiente_configuracion",
-        envVars: ["FIRECRAWL_API_KEY"]
-      },
-      mcp: {
-        configured: Boolean(process.env.MCP_SERVER_URL),
-        required: false,
-        status: process.env.MCP_SERVER_URL ? "configurado" : "pendiente_configuracion",
-        envVars: ["MCP_SERVER_URL"]
+    };
+  }
+  const msg = err instanceof Error ? err.message : "Error consultando el servicio de IA.";
+  if (/503|429|ECONNREFUSED|timeout|fetch failed/i.test(msg)) {
+    return {
+      statusCode: 503,
+      body: {
+        error: "El proveedor de IA configurado no respondi\xF3 a tiempo o no est\xE1 disponible.",
+        code: "AI_PROVIDER_UNAVAILABLE"
       }
+    };
+  }
+  return {
+    statusCode: 500,
+    body: {
+      error: "Error interno al procesar la consulta.",
+      code: "INTERNAL_ERROR"
     }
-  });
+  };
+}
+var RegisterSchema = z.object({
+  email: z.string().trim().email("Correo electr\xF3nico inv\xE1lido.").max(160),
+  password: z.string().min(8, "La contrase\xF1a debe tener al menos 8 caracteres.").max(128),
+  fullName: z.string().trim().min(2, "Nombre completo requerido.").max(120),
+  organizationName: z.string().trim().min(2, "Nombre de estudio u organizaci\xF3n requerido.").max(140),
+  matricula: z.string().trim().max(40).optional()
+});
+var LoginSchema = z.object({
+  email: z.string().trim().email("Correo inv\xE1lido.").max(160),
+  password: z.string().min(1, "Contrase\xF1a requerida.").max(128)
+});
+var ChatRequestSchema = z.object({
+  messages: z.array(
+    z.object({
+      role: z.string().max(20).transform(
+        (r) => r === "ai" || r === "assistant" || r === "system" ? r : "user"
+      ),
+      text: z.string().trim().min(1).max(16e3)
+    })
+  ).min(1).max(30),
+  materia: z.string().trim().max(80).default("Laboral"),
+  mode: z.enum(["Fast", "Pro", "Research"]).default("Pro"),
+  documentContext: z.string().max(15e3).default(""),
+  expedienteContext: z.string().max(6e3).default(""),
+  expedienteRef: z.string().max(120).optional()
+});
+var ImportNormativeSchema = z.object({
+  sourceName: z.string().trim().min(3).max(160),
+  url: z.string().trim().url().max(400),
+  docType: z.string().trim().min(2).max(80).default("Ley"),
+  publishedAt: z.string().trim().max(60).optional(),
+  version: z.string().trim().max(40).optional(),
+  ley: z.string().trim().min(3).max(160),
+  numero: z.string().trim().min(1).max(80),
+  titulo: z.string().trim().min(2).max(200),
+  estado: z.string().trim().min(2).max(120).default("Vigente (importada de fuente oficial)"),
+  contenido: z.string().trim().min(10).max(2e4)
 });
 var ALLOWED_STATE_KEYS = /* @__PURE__ */ new Set([
   "expedientes",
@@ -3067,1241 +5582,1519 @@ var ALLOWED_STATE_KEYS = /* @__PURE__ */ new Set([
   "documents",
   "automations",
   "conversations",
-  "session",
   "theme"
 ]);
-function parseWorkspaceScope(req) {
-  const raw = String(req.headers["x-lexia-workspace-id"] || "default").trim();
-  const sanitized = raw.replace(/[^a-zA-Z0-9._@-]/g, "").slice(0, 80);
-  return sanitized.length >= 3 ? sanitized : "default";
-}
-app.get("/api/state/:recordKey", async (req, res) => {
-  const { recordKey } = req.params;
-  if (!ALLOWED_STATE_KEYS.has(recordKey)) {
-    return res.status(400).json({ error: "Clave de persistencia no permitida." });
-  }
-  const sb = getSupabaseServerConfig();
-  if (!sb) {
-    return res.json({ configured: false, mode: "local-fallback", data: null });
-  }
-  const workspaceKey = parseWorkspaceScope(req);
-  try {
-    const endpoint = `${sb.url}/rest/v1/lexia_workspace_state?workspace_key=eq.${encodeURIComponent(workspaceKey)}&record_key=eq.${encodeURIComponent(recordKey)}&select=payload,updated_at&limit=1`;
-    const sbRes = await fetch(endpoint, {
-      headers: {
-        apikey: sb.anonKey,
-        Authorization: `Bearer ${sb.anonKey}`
-      },
-      signal: AbortSignal.timeout(4e3)
-    });
-    if (!sbRes.ok) {
-      return res.json({ configured: true, mode: "local-fallback", data: null });
-    }
-    const rows = await sbRes.json();
-    return res.json({
-      configured: true,
-      mode: "supabase-server-proxy",
-      data: rows[0]?.payload ?? null,
-      updatedAt: rows[0]?.updated_at ?? null
-    });
-  } catch {
-    return res.json({ configured: true, mode: "local-fallback", data: null });
-  }
-});
-app.put("/api/state/:recordKey", async (req, res) => {
-  const { recordKey } = req.params;
-  if (!ALLOWED_STATE_KEYS.has(recordKey)) {
-    return res.status(400).json({ error: "Clave de persistencia no permitida." });
-  }
-  const sb = getSupabaseServerConfig();
-  if (!sb) {
-    return res.json({ configured: false, mode: "local-fallback", savedInCloud: false });
-  }
-  const workspaceKey = parseWorkspaceScope(req);
-  const payload = req.body?.payload;
-  try {
-    const endpoint = `${sb.url}/rest/v1/lexia_workspace_state?on_conflict=workspace_key,record_key`;
-    const sbRes = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: sb.anonKey,
-        Authorization: `Bearer ${sb.anonKey}`,
-        Prefer: "resolution=merge-duplicates,return=minimal"
-      },
-      body: JSON.stringify({
-        workspace_key: workspaceKey,
-        record_key: recordKey,
-        payload,
-        updated_at: (/* @__PURE__ */ new Date()).toISOString()
-      }),
-      signal: AbortSignal.timeout(4e3)
-    });
-    return res.json({
-      configured: true,
-      mode: sbRes.ok ? "supabase-server-proxy" : "local-fallback",
-      savedInCloud: sbRes.ok
-    });
-  } catch {
-    return res.json({ configured: true, mode: "local-fallback", savedInCloud: false });
-  }
-});
-app.delete("/api/state/:recordKey", async (req, res) => {
-  const { recordKey } = req.params;
-  if (!ALLOWED_STATE_KEYS.has(recordKey)) {
-    return res.status(400).json({ error: "Clave de persistencia no permitida." });
-  }
-  const sb = getSupabaseServerConfig();
-  if (!sb) {
-    return res.json({ configured: false, deletedInCloud: false });
-  }
-  const workspaceKey = parseWorkspaceScope(req);
-  try {
-    const endpoint = `${sb.url}/rest/v1/lexia_workspace_state?workspace_key=eq.${encodeURIComponent(workspaceKey)}&record_key=eq.${encodeURIComponent(recordKey)}`;
-    const sbRes = await fetch(endpoint, {
-      method: "DELETE",
-      headers: {
-        apikey: sb.anonKey,
-        Authorization: `Bearer ${sb.anonKey}`
-      },
-      signal: AbortSignal.timeout(4e3)
-    });
-    return res.json({ configured: true, deletedInCloud: sbRes.ok });
-  } catch {
-    return res.json({ configured: true, deletedInCloud: false });
-  }
-});
-function assessQueryComplexity(params) {
-  const { query, mode, documentContext, expedienteContext, messageCount } = params;
-  const reasons = [];
-  if (mode === "Research") reasons.push("Modo Research (razonamiento profundo)");
-  else if (mode === "Pro") reasons.push("An\xE1lisis jur\xEDdico Pro");
-  if (/https?:\/\/\S+/i.test(query)) reasons.push("Extracci\xF3n y contraste web URL");
-  if (documentContext.trim().length > 0) reasons.push("Contraste con documento adjunto");
-  if (expedienteContext.trim().length > 0) reasons.push("Memoria de expediente vinculada");
-  if (query.length > 220 || (query.match(/\?/g)?.length || 0) >= 2) {
-    reasons.push("Consulta multi-criterio");
-  }
-  if (messageCount >= 4) reasons.push("Hilo contextual multi-turno");
-  let complexityLevel = "est\xE1ndar";
-  if (mode === "Research" || reasons.length >= 3) {
-    complexityLevel = "alta_complejidad";
-  } else if (mode === "Pro" || reasons.length >= 1) {
-    complexityLevel = "compleja";
-  }
-  return { complexityLevel, complexityReasons: reasons };
-}
-app.post("/api/chat", aiRateLimiter, async (req, res) => {
-  try {
-    const {
-      messages,
-      materia = "Laboral",
-      mode = "Pro",
-      documentContext = "",
-      expedienteContext = ""
-    } = req.body || {};
-    if (!messages || !Array.isArray(messages) || messages.length === 0) {
-      return res.status(400).json({ error: "Se requiere el historial de mensajes." });
-    }
-    if (!ai) {
-      return res.status(503).json({
-        error: "El servicio de IA (GEMINI_API_KEY) no est\xE1 configurado en el servidor.",
-        code: "MISSING_API_KEY"
-      });
-    }
-    const sanitizedMessages = messages.filter((m) => {
-      return typeof m === "object" && m !== null && typeof m.text === "string" && m.text.trim().length > 0;
-    }).slice(-20);
-    if (sanitizedMessages.length === 0) {
-      return res.status(400).json({ error: "El mensaje no puede estar vac\xEDo." });
-    }
-    const lastUserText = [...sanitizedMessages].reverse().find((m) => m.role !== "ai")?.text || sanitizedMessages[sanitizedMessages.length - 1].text;
-    const safeDocCtx = typeof documentContext === "string" ? documentContext : "";
-    const safeExpCtx = typeof expedienteContext === "string" ? expedienteContext : "";
-    const workspaceId = sanitizeWorkspaceId(req);
-    const expedienteRef = typeof req.body?.expedienteRef === "string" ? req.body.expedienteRef : void 0;
-    const privateChunks = retrievePrivateDocChunks({
-      workspaceId,
-      query: lastUserText,
-      expedienteRef,
-      limit: 4
-    });
-    const orchestrationPlan = planMultiAgentExecution({
-      query: lastUserText,
-      materia: String(materia),
-      mode: String(mode),
-      hasDocument: safeDocCtx.trim().length > 0 || privateChunks.length > 0,
-      hasExpediente: safeExpCtx.trim().length > 0,
-      privateChunks
-    });
-    const privateDocBlock = privateChunks.length > 0 ? `Fragmentos privados recuperados del estudio (workspace aislado ${workspaceId}; citar como [Archivo \xB7 Frag. X]):
-` + privateChunks.map((c) => `[${c.docName} \xB7 Frag. ${c.chunkIndex} \xB7 P\xE1g. ~${c.pageEstimate}]: ${c.text}`).join("\n") : "";
-    const orchestrationDirective = `Directiva Orquestador (#151): Intenci\xF3n=${orchestrationPlan.intentLabel} | Perfiles PY=${orchestrationPlan.pyProfiles.map((p) => `${p.code} (${p.cautionNote})`).join(" ; ")}. Separa expl\xEDcitamente: (a) Fuentes oficiales verificadas, (b) Hechos del documento/expediente, (c) An\xE1lisis e inferencias jur\xEDdicas y (d) Datos o citas no verificadas que requieran confirmaci\xF3n en BACN/CSJ.`;
-    const { contextBlock, ragTrace } = await retrieveNormativeContext(lastUserText, String(materia));
-    const { modelName, contents, config } = buildChatGenerationPayload({
-      messages: sanitizedMessages,
-      materia: String(materia),
-      mode: String(mode),
-      documentContext: safeDocCtx,
-      expedienteContext: safeExpCtx,
-      ragContextBlock: contextBlock,
-      privateDocBlock,
-      orchestrationDirective
-    });
-    let usedModel = modelName;
-    let response;
-    try {
-      response = await ai.models.generateContent({
-        model: usedModel,
-        contents,
-        config
-      });
-    } catch (primaryErr) {
-      if (isTransientUpstreamError(primaryErr)) {
-        await new Promise((r) => setTimeout(r, 600));
-        const fallbackMode = String(mode) === "Fast" || String(mode) === "Research" ? "Pro" : String(mode);
-        const fallbackPayload = buildChatGenerationPayload({
-          messages: sanitizedMessages,
-          materia: String(materia),
-          mode: fallbackMode,
-          documentContext: safeDocCtx,
-          expedienteContext: safeExpCtx,
-          ragContextBlock: contextBlock,
-          privateDocBlock,
-          orchestrationDirective
-        });
-        usedModel = fallbackPayload.modelName;
-        response = await ai.models.generateContent({
-          model: usedModel,
-          contents: fallbackPayload.contents,
-          config: fallbackPayload.config
-        });
-      } else {
-        throw primaryErr;
+function createApp() {
+  const app = express();
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
+  app.use(cookieParser());
+  app.use(express.json({ limit: "15mb" }));
+  app.use((req, res, next) => {
+    const requestId = crypto6.randomUUID().slice(0, 12);
+    res.setHeader("X-Request-Id", requestId);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    const frameAncestors = process.env.CSP_FRAME_ANCESTORS?.trim() || "'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com";
+    res.setHeader(
+      "Content-Security-Policy",
+      `default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors ${frameAncestors}`
+    );
+    const allowedOriginsRaw = process.env.ALLOWED_ORIGIN?.trim();
+    const origin = req.headers.origin;
+    if (allowedOriginsRaw && origin && req.path.startsWith("/api/")) {
+      const allowed = allowedOriginsRaw.split(",").map((s) => s.trim()).filter(Boolean);
+      if (allowed.includes(origin)) {
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Access-Control-Allow-Credentials", "true");
+        res.setHeader("Vary", "Origin");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+        res.setHeader(
+          "Access-Control-Allow-Headers",
+          "Content-Type, Authorization, x-lexia-csrf, x-lexia-workspace-id"
+        );
       }
     }
-    const responseText = (response.text || "").trim();
-    if (!responseText) {
-      return res.status(502).json({
-        error: "El modelo no devolvi\xF3 contenido legible para esta consulta.",
-        code: "EMPTY_RESPONSE"
-      });
+    if (req.method === "OPTIONS" && req.path.startsWith("/api/")) {
+      return res.status(204).end();
     }
-    const citation = buildCitationFromResponse(responseText, String(materia));
-    const verificationReport = verifyLegalResponse({
-      responseText,
-      materia: String(materia),
-      retrievedRefs: ragTrace.retrievedRefs,
-      privateChunks
+    return next();
+  });
+  app.use("/api", (req, res, next) => {
+    const start = Date.now();
+    res.on("finish", () => {
+      if (req.path === "/health") return;
+      const logLine = {
+        ts: (/* @__PURE__ */ new Date()).toISOString(),
+        method: req.method,
+        path: req.path,
+        status: res.statusCode,
+        durationMs: Date.now() - start,
+        tenantId: req.auth?.tenant.id || null
+      };
+      if (process.env.LOG_FORMAT !== "silent") {
+        console.log(JSON.stringify(logLine));
+      }
     });
-    recordAuditEvent(workspaceId, {
-      actor: "LEXIA AI \xB7 /api/chat",
-      action: `Consulta orquestada (${orchestrationPlan.intentLabel})`,
-      category: "consulta_ia",
-      materia: String(materia),
-      agentsInvoked: orchestrationPlan.selectedAgents.map((a) => `${a.catalogId} ${a.name}`),
-      expedienteRef,
-      sourcesUsed: ragTrace.retrievedRefs.map((r) => `${r.ley} ${r.numero}`),
-      verificationStatus: verificationReport.requiresOfficialVerification.length > 0 ? "con_advertencias" : "verificado",
-      summary: lastUserText.slice(0, 140)
-    });
+    return next();
+  });
+  const aiRateLimiter = createRateLimiter({
+    windowMs: 6e4,
+    maxRequests: Number(process.env.RATE_LIMIT_AI_PER_MIN) || 25,
+    label: "ai-endpoints"
+  });
+  const generalApiRateLimiter = createRateLimiter({
+    windowMs: 6e4,
+    maxRequests: Number(process.env.RATE_LIMIT_API_PER_MIN) || 120,
+    label: "api-general"
+  });
+  app.use("/api", generalApiRateLimiter);
+  app.use("/api", attachOptionalAuth);
+  app.get("/api/health", async (_req, res) => {
+    const dbMode = getPersistenceBackendMode();
     return res.json({
-      text: responseText,
-      citation,
-      materia,
-      modelUsed: usedModel,
-      ragTrace,
-      orchestrationPlan,
-      verificationReport
+      status: "ok",
+      service: "LexIAParaguay",
+      persistenceMode: dbMode,
+      uptimeSeconds: Math.floor((Date.now() - BOOT_TIME) / 1e3),
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
-  } catch (error) {
-    console.error("Chat API Error:", error);
-    const statusCode = isTransientUpstreamError(error) ? 503 : 500;
+  });
+  app.get("/api/ready", async (_req, res) => {
+    const [dbHealth, aiHealth, ocrHealth] = await Promise.all([
+      db.checkHealth(),
+      getAllProvidersHealth(),
+      getOcrCapabilitiesHealth()
+    ]);
+    const isProd = process.env.NODE_ENV === "production";
+    const sessionSecretReady = !isProd || isSessionSecretConfigured();
+    const readyForPublicSaas = dbHealth.ok && dbHealth.persistent && sessionSecretReady && aiHealth.activeStatus.status === "ok";
+    const statusCode = dbHealth.ok && (!isProd || dbHealth.persistent) ? 200 : 503;
     return res.status(statusCode).json({
-      error: formatFriendlyUpstreamError(error),
-      code: isTransientUpstreamError(error) ? "UPSTREAM_UNAVAILABLE" : "UPSTREAM_ERROR"
+      ready: statusCode === 200,
+      readyForPublicSaas,
+      environment: process.env.NODE_ENV || "development",
+      checks: {
+        database: dbHealth,
+        aiProvider: aiHealth,
+        ocrAndStorage: ocrHealth,
+        sessionSecretConfigured: isSessionSecretConfigured()
+      },
+      blockers: [
+        ...!dbHealth.persistent ? ["Base de datos PostgreSQL no configurada (DATABASE_URL)"] : [],
+        ...!dbHealth.ok ? [dbHealth.error || "Error de conexi\xF3n PostgreSQL"] : [],
+        ...aiHealth.activeStatus.status !== "ok" ? [aiHealth.activeStatus.detail] : [],
+        ...isProd && !sessionSecretReady ? ["Falta SESSION_SECRET (>= 24 caracteres) en producci\xF3n"] : []
+      ],
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
-  }
-});
-app.post("/api/chat/stream", aiRateLimiter, async (req, res) => {
-  let clientClosed = false;
-  let thinkingHeartbeat = null;
-  const stopThinkingHeartbeat = () => {
-    if (thinkingHeartbeat) {
-      clearInterval(thinkingHeartbeat);
-      thinkingHeartbeat = null;
-    }
-  };
-  res.on("close", () => {
-    if (!res.writableFinished) {
-      clientClosed = true;
-      stopThinkingHeartbeat();
+  });
+  app.get("/api/panel", async (_req, res) => {
+    const [dbHealth, aiHealth, ocrHealth] = await Promise.all([
+      db.checkHealth(),
+      getAllProvidersHealth(),
+      getOcrCapabilitiesHealth()
+    ]);
+    const summary = getOrchestratorSummary({
+      aiHealthy: aiHealth.activeStatus.status === "ok",
+      dbPersistent: dbHealth.persistent
+    });
+    const isProd = process.env.NODE_ENV === "production";
+    const sessionSecretReady = !isProd || isSessionSecretConfigured();
+    return res.json({
+      platform: "LexIAParaguay",
+      backendMode: "express-multitenant",
+      persistenceMode: dbHealth.mode,
+      databasePersistent: dbHealth.persistent,
+      pgvectorAvailable: dbHealth.pgvectorAvailable,
+      streamingEnabled: true,
+      rateLimitActive: true,
+      authMode: "server-sessions-http-only-scrypt",
+      multiAgentOrchestrator: summary,
+      productionReadiness: {
+        readyForPublicSaas: dbHealth.ok && dbHealth.persistent && sessionSecretReady && aiHealth.activeStatus.status === "ok",
+        summary: dbHealth.persistent && aiHealth.activeStatus.status === "ok" ? "Entorno listo con PostgreSQL persistente y proveedor IA activo." : "Entorno parcialmente listo: revisa databasePersistent y aiProviders antes de abrir a clientes externos."
+      },
+      aiProviders: aiHealth,
+      ocrCapabilities: ocrHealth,
+      integrations: {
+        postgresql: {
+          configured: dbHealth.persistent,
+          required: true,
+          status: dbHealth.ok ? dbHealth.persistent ? "operativo" : "dev_memory_temporal" : "error",
+          envVars: ["DATABASE_URL"]
+        },
+        ollamaLocalAi: {
+          configured: aiHealth.ollama.status === "ok",
+          required: true,
+          status: aiHealth.ollama.status,
+          envVars: ["OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_EMBED_MODEL"]
+        },
+        geminiOptionalApi: {
+          configured: aiHealth.gemini.status === "ok",
+          required: false,
+          status: aiHealth.gemini.status,
+          envVars: ["GEMINI_API_KEY", "AI_DISABLE_EXTERNAL"]
+        },
+        ocrLocalTesseract: {
+          configured: ocrHealth.tesseractCliInstalled || ocrHealth.tesseractJsBundled,
+          required: false,
+          status: ocrHealth.offlineSpaTrainedDataPresent ? "operativo_offline" : "parcial_sin_spa_local",
+          envVars: ["OCR_LANGS", "TESSDATA_PREFIX", "PRIVATE_STORAGE_DIR"]
+        },
+        ragNormativoHibrido: {
+          configured: true,
+          required: false,
+          status: dbHealth.pgvectorAvailable ? "pgvector+corpus_local" : "hybrid_cosine_lexical+corpus_local",
+          envVars: ["DATABASE_URL"]
+        }
+      },
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  });
+  app.post("/api/auth/register", async (req, res) => {
+    try {
+      const parsed = RegisterSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: parsed.error.issues[0]?.message || "Datos de registro inv\xE1lidos.",
+          code: "VALIDATION_ERROR"
+        });
+      }
+      const ipScope = `reg:${req.ip || "unknown"}`;
+      const limit = await db.checkAndIncrementAuthAttempt(ipScope, 12, 15 * 6e4, 15 * 6e4);
+      if (!limit.allowed) {
+        return res.status(429).json({
+          error: `Demasiados intentos de registro. Reintenta en ${limit.retryAfterSeconds}s.`,
+          code: "RATE_LIMITED"
+        });
+      }
+      const passwordHash = await hashPassword(parsed.data.password);
+      const created = await db.createUserWithTenant({
+        email: parsed.data.email,
+        fullName: parsed.data.fullName,
+        matricula: parsed.data.matricula,
+        organizationName: parsed.data.organizationName,
+        passwordHash,
+        role: "owner"
+      });
+      const sessionData = await issueUserSession(req, res, {
+        userId: created.user.id,
+        tenantId: created.tenant.id
+      });
+      await recordAuditEvent(created.tenant.id, {
+        actor: created.user.email,
+        action: "Cuenta y organizaci\xF3n creadas",
+        category: "autenticacion",
+        materia: "General",
+        agentsInvoked: ["#155 Confidentiality"],
+        sourcesUsed: [],
+        verificationStatus: "verificado",
+        summary: `Alta inicial de organizaci\xF3n "${created.tenant.name}" con rol ${created.membership.role}.`
+      });
+      return res.status(201).json({
+        authenticated: true,
+        user: {
+          id: created.user.id,
+          email: created.user.email,
+          nombre: created.user.fullName,
+          matricula: created.user.matricula || "Sin matr\xEDcula registrada",
+          role: created.membership.role
+        },
+        tenant: {
+          id: created.tenant.id,
+          name: created.tenant.name,
+          slug: created.tenant.slug,
+          plan: created.tenant.plan
+        },
+        csrfToken: sessionData.csrfToken,
+        expiresAt: sessionData.expiresAt
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message === "EMAIL_ALREADY_EXISTS") {
+        return res.status(409).json({
+          error: "Ya existe una cuenta registrada con ese correo electr\xF3nico.",
+          code: "EMAIL_ALREADY_EXISTS"
+        });
+      }
+      if (err instanceof Error && err.message.includes("DATABASE_NOT_CONFIGURED")) {
+        return res.status(503).json({
+          error: "Base de datos PostgreSQL no configurada en producci\xF3n.",
+          code: "DATABASE_NOT_CONFIGURED"
+        });
+      }
+      return res.status(500).json({ error: "No se pudo completar el registro.", code: "REGISTER_ERROR" });
     }
   });
-  const sendSse = (event, data) => {
-    if (!clientClosed && !res.writableEnded) {
-      res.write(`event: ${event}
+  app.post("/api/auth/login", async (req, res) => {
+    try {
+      const parsed = LoginSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: "Credenciales inv\xE1lidas.",
+          code: "INVALID_CREDENTIALS"
+        });
+      }
+      const emailNorm = parsed.data.email.toLowerCase();
+      const scopeKey = `login:${req.ip || "unknown"}:${emailNorm}`;
+      const attempt = await db.checkAndIncrementAuthAttempt(scopeKey, 8, 15 * 6e4, 15 * 6e4);
+      if (!attempt.allowed) {
+        return res.status(429).json({
+          error: `Demasiados intentos fallidos. Espera ${attempt.retryAfterSeconds}s antes de reintentar.`,
+          code: "AUTH_RATE_LIMITED"
+        });
+      }
+      const user = await db.findUserByEmail(emailNorm);
+      if (!user || !user.isActive) {
+        await verifyDummyPasswordTiming(parsed.data.password);
+        return res.status(401).json({ error: "Credenciales inv\xE1lidas.", code: "INVALID_CREDENTIALS" });
+      }
+      const passwordOk = await verifyPassword(parsed.data.password, user.passwordHash);
+      if (!passwordOk) {
+        return res.status(401).json({ error: "Credenciales inv\xE1lidas.", code: "INVALID_CREDENTIALS" });
+      }
+      const membershipInfo = await db.getPrimaryMembershipForUser(user.id);
+      if (!membershipInfo) {
+        return res.status(403).json({
+          error: "El usuario no posee membres\xEDa organizacional activa.",
+          code: "MEMBERSHIP_MISSING"
+        });
+      }
+      await db.clearAuthAttempts(scopeKey);
+      const sessionData = await issueUserSession(req, res, {
+        userId: user.id,
+        tenantId: membershipInfo.tenant.id
+      });
+      await recordAuditEvent(membershipInfo.tenant.id, {
+        actor: user.email,
+        action: "Inicio de sesi\xF3n autenticado",
+        category: "autenticacion",
+        materia: "General",
+        agentsInvoked: ["#155 Confidentiality"],
+        sourcesUsed: [],
+        verificationStatus: "verificado",
+        summary: `Acceso con rol ${membershipInfo.membership.role}.`
+      });
+      return res.json({
+        authenticated: true,
+        user: {
+          id: user.id,
+          email: user.email,
+          nombre: user.fullName,
+          matricula: user.matricula || "Sin matr\xEDcula registrada",
+          role: membershipInfo.membership.role
+        },
+        tenant: {
+          id: membershipInfo.tenant.id,
+          name: membershipInfo.tenant.name,
+          slug: membershipInfo.tenant.slug,
+          plan: membershipInfo.tenant.plan
+        },
+        csrfToken: sessionData.csrfToken,
+        expiresAt: sessionData.expiresAt
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("DATABASE_NOT_CONFIGURED")) {
+        return res.status(503).json({
+          error: "Base de datos PostgreSQL no configurada en producci\xF3n.",
+          code: "DATABASE_NOT_CONFIGURED"
+        });
+      }
+      return res.status(500).json({ error: "Error al iniciar sesi\xF3n.", code: "LOGIN_ERROR" });
+    }
+  });
+  app.post("/api/auth/logout", async (req, res) => {
+    const rawToken = extractRawSessionToken(req);
+    if (req.auth && req.headers["x-lexia-csrf"] !== req.auth.session.csrfToken) {
+      if (req.cookies?.lexia_sid) {
+        return res.status(403).json({ error: "Token CSRF inv\xE1lido.", code: "CSRF_TOKEN_INVALID" });
+      }
+    }
+    if (rawToken) {
+      await db.revokeSessionByTokenHash(hashSessionToken(rawToken)).catch(() => {
+      });
+    }
+    clearUserSessionCookie(req, res);
+    return res.json({ authenticated: false, loggedOut: true });
+  });
+  app.get("/api/auth/me", (req, res) => {
+    if (!req.auth) {
+      return res.json({ authenticated: false });
+    }
+    return res.json(serializePublicSession(req.auth));
+  });
+  app.get("/api/tenants/me", requireAuth, (req, res) => {
+    return res.json({
+      tenant: req.auth.tenant,
+      role: req.auth.role
+    });
+  });
+  app.get("/api/tenants/members", requireAuth, async (req, res) => {
+    const members = await db.listTenantMembers(req.auth.tenant.id);
+    return res.json({ tenantId: req.auth.tenant.id, members });
+  });
+  app.post(
+    "/api/tenants/members",
+    requireAuth,
+    csrfGuard,
+    requireRole(["owner", "admin"]),
+    async (req, res) => {
+      const MemberSchema = z.object({
+        email: z.string().trim().email(),
+        fullName: z.string().trim().min(2).max(120),
+        password: z.string().min(8).max(128),
+        matricula: z.string().trim().max(40).optional(),
+        role: z.enum(["admin", "abogado", "asistente", "lectura"]).default("abogado")
+      });
+      const parsed = MemberSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || "Datos inv\xE1lidos." });
+      }
+      try {
+        const passwordHash = await hashPassword(parsed.data.password);
+        const created = await db.createUserInExistingTenant({
+          email: parsed.data.email,
+          fullName: parsed.data.fullName,
+          matricula: parsed.data.matricula,
+          passwordHash,
+          tenantId: req.auth.tenant.id,
+          role: parsed.data.role
+        });
+        return res.status(201).json({
+          userId: created.user.id,
+          email: created.user.email,
+          fullName: created.user.fullName,
+          role: created.membership.role
+        });
+      } catch (err) {
+        if (err instanceof Error && err.message === "EMAIL_ALREADY_EXISTS") {
+          return res.status(409).json({ error: "Ese correo ya se encuentra registrado." });
+        }
+        return res.status(500).json({ error: "No se pudo agregar el miembro." });
+      }
+    }
+  );
+  app.get("/api/state/:recordKey", requireAuth, async (req, res) => {
+    const { recordKey } = req.params;
+    if (!ALLOWED_STATE_KEYS.has(recordKey)) {
+      return res.status(400).json({ error: "Clave de persistencia no permitida." });
+    }
+    const tenantId = req.auth.tenant.id;
+    const record = await db.getWorkspaceRecord(tenantId, recordKey);
+    return res.json({
+      configured: true,
+      mode: getPersistenceBackendMode(),
+      tenantId,
+      data: record.data,
+      updatedAt: record.updatedAt
+    });
+  });
+  app.put(
+    "/api/state/:recordKey",
+    requireAuth,
+    csrfGuard,
+    requireRole(["owner", "admin", "abogado", "asistente"]),
+    async (req, res) => {
+      const { recordKey } = req.params;
+      if (!ALLOWED_STATE_KEYS.has(recordKey)) {
+        return res.status(400).json({ error: "Clave de persistencia no permitida." });
+      }
+      const tenantId = req.auth.tenant.id;
+      await db.upsertWorkspaceRecord(tenantId, recordKey, req.body?.payload);
+      return res.json({
+        configured: true,
+        mode: getPersistenceBackendMode(),
+        tenantId,
+        savedInCloud: true
+      });
+    }
+  );
+  app.delete(
+    "/api/state/:recordKey",
+    requireAuth,
+    csrfGuard,
+    requireRole(["owner", "admin", "abogado"]),
+    async (req, res) => {
+      const { recordKey } = req.params;
+      if (!ALLOWED_STATE_KEYS.has(recordKey)) {
+        return res.status(400).json({ error: "Clave de persistencia no permitida." });
+      }
+      const tenantId = req.auth.tenant.id;
+      const deleted = await db.deleteWorkspaceRecord(tenantId, recordKey);
+      return res.json({ configured: true, deletedInCloud: deleted, tenantId });
+    }
+  );
+  app.get("/api/agents/governance", async (_req, res) => {
+    const [dbHealth, aiHealth] = await Promise.all([db.checkHealth(), getAllProvidersHealth()]);
+    const aiHealthy = aiHealth.activeStatus.status === "ok";
+    const summary = getOrchestratorSummary({
+      aiHealthy,
+      dbPersistent: dbHealth.persistent
+    });
+    const verifiedAgents = getVerifiedAgentCatalog({
+      aiHealthy,
+      dbPersistent: dbHealth.persistent
+    });
+    return res.json({
+      platform: "LexIAParaguay",
+      summary,
+      paraguayProfiles: PARAGUAY_PROFILES,
+      agents: verifiedAgents,
+      aiProvider: aiHealth,
+      databasePersistent: dbHealth.persistent
+    });
+  });
+  app.get("/api/normative/updates", async (_req, res) => {
+    const feed = await getNormativeUpdatesFeed();
+    return res.json(feed);
+  });
+  app.get("/api/normative/sources", async (_req, res) => {
+    const sources = await db.listNormativeSources().catch(() => []);
+    return res.json({
+      curatedCodigosCount: CODIGOS_PARAGUAY.length,
+      importedSourcesCount: sources.length,
+      importedSources: sources
+    });
+  });
+  app.post(
+    "/api/normative/import",
+    requireAuth,
+    csrfGuard,
+    requireRole(["owner", "admin", "abogado"]),
+    async (req, res) => {
+      const parsed = ImportNormativeSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: parsed.error.issues[0]?.message || "Datos inv\xE1lidos para importaci\xF3n oficial."
+        });
+      }
+      try {
+        const provider = resolveAIProvider();
+        const imported = await importOfficialNormativeSource({
+          ...parsed.data,
+          aiProvider: provider
+        });
+        await recordAuditEvent(req.auth.tenant.id, {
+          actor: req.auth.user.email,
+          action: `Importaci\xF3n normativa oficial (${parsed.data.ley} ${parsed.data.numero})`,
+          category: "validacion",
+          materia: "General",
+          agentsInvoked: ["#2 Legislation Finder", "#8 Regulatory Updates"],
+          sourcesUsed: [parsed.data.url],
+          verificationStatus: "verificado",
+          summary: parsed.data.titulo
+        });
+        return res.status(201).json(imported);
+      } catch (err) {
+        return res.status(400).json({
+          error: err instanceof Error ? err.message : "No se pudo importar la fuente oficial."
+        });
+      }
+    }
+  );
+  app.post("/api/chat", requireAuth, csrfGuard, aiRateLimiter, async (req, res) => {
+    try {
+      const parsed = ChatRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Solicitud de chat inv\xE1lida." });
+      }
+      const { messages, materia, mode, documentContext, expedienteContext, expedienteRef } = parsed.data;
+      const tenantId = req.auth.tenant.id;
+      const provider = resolveAIProvider();
+      const lastUserText = [...messages].reverse().find((m) => m.role !== "ai")?.text || messages[messages.length - 1].text;
+      const privateChunks = await retrievePrivateDocChunks({
+        tenantId,
+        query: lastUserText,
+        expedienteRef,
+        limit: 4,
+        aiProvider: provider
+      });
+      const orchestrationPlan = planMultiAgentExecution({
+        query: lastUserText,
+        materia,
+        mode,
+        hasDocument: documentContext.trim().length > 0 || privateChunks.length > 0,
+        hasExpediente: expedienteContext.trim().length > 0,
+        privateChunks
+      });
+      const { contextBlock, ragTrace } = await retrieveNormativeContextHybrid({
+        query: lastUserText,
+        materia,
+        aiProvider: provider
+      });
+      const privateDocBlock = privateChunks.length > 0 ? `Fragmentos privados recuperados del estudio (tenant aislado; citar como [Archivo \xB7 Frag. X]):
+` + privateChunks.map((c) => `[${c.docName} \xB7 Frag. ${c.chunkIndex} \xB7 P\xE1g. ~${c.pageEstimate}]: ${c.text}`).join("\n") : "";
+      const systemParts = [
+        SYSTEM_INSTRUCTION_BASE,
+        `Fuero / Materia seleccionada: ${materia}.`,
+        `Modo de an\xE1lisis solicitado: ${mode}.`,
+        contextBlock,
+        `Directiva Orquestador (#151): Intenci\xF3n=${orchestrationPlan.intentLabel} | Perfiles PY=${orchestrationPlan.pyProfiles.map((p) => `${p.code} (${p.cautionNote})`).join(" ; ")}.`
+      ];
+      if (privateDocBlock) systemParts.push(privateDocBlock);
+      if (expedienteContext.trim()) {
+        systemParts.push(`Contexto del expediente activo:
+${expedienteContext.trim().slice(0, 4e3)}`);
+      }
+      if (documentContext.trim()) {
+        systemParts.push(`Documento adjunto:
+"""
+${documentContext.trim().slice(0, 1e4)}
+"""`);
+      }
+      const aiRes = await provider.generateText({
+        mode,
+        systemInstruction: systemParts.join("\n\n"),
+        messages,
+        tenantId,
+        endpoint: "/api/chat"
+      });
+      if (!aiRes.text) {
+        return res.status(502).json({
+          error: "El modelo no devolvi\xF3 contenido legible para esta consulta.",
+          code: "EMPTY_RESPONSE"
+        });
+      }
+      const citation = buildCitationFromResponse(aiRes.text, materia);
+      const verificationReport = verifyLegalResponse({
+        responseText: aiRes.text,
+        materia,
+        retrievedRefs: ragTrace.retrievedRefs,
+        privateChunks
+      });
+      await recordAuditEvent(tenantId, {
+        actor: `${req.auth.user.email} \xB7 /api/chat`,
+        action: `Consulta orquestada (${orchestrationPlan.intentLabel})`,
+        category: "consulta_ia",
+        materia,
+        agentsInvoked: orchestrationPlan.selectedAgents.map((a) => `${a.catalogId} ${a.name}`),
+        expedienteRef,
+        sourcesUsed: ragTrace.retrievedRefs.map((r) => `${r.ley} ${r.numero}`),
+        verificationStatus: verificationReport.requiresOfficialVerification.length > 0 ? "con_advertencias" : "verificado",
+        summary: lastUserText.slice(0, 140)
+      });
+      return res.json({
+        text: aiRes.text,
+        citation,
+        materia,
+        modelUsed: aiRes.modelUsed,
+        providerUsed: aiRes.provider,
+        ragTrace,
+        orchestrationPlan,
+        verificationReport
+      });
+    } catch (error) {
+      const formatted = formatProviderErrorResponse(error);
+      return res.status(formatted.statusCode).json(formatted.body);
+    }
+  });
+  app.post(
+    "/api/chat/stream",
+    requireAuth,
+    csrfGuard,
+    aiRateLimiter,
+    async (req, res) => {
+      const abortController = new AbortController();
+      let clientClosed = false;
+      let thinkingHeartbeat = null;
+      const stopThinkingHeartbeat = () => {
+        if (thinkingHeartbeat) {
+          clearInterval(thinkingHeartbeat);
+          thinkingHeartbeat = null;
+        }
+      };
+      res.on("close", () => {
+        if (!res.writableFinished) {
+          clientClosed = true;
+          abortController.abort();
+          stopThinkingHeartbeat();
+        }
+      });
+      const sendSse = (event, data) => {
+        if (!clientClosed && !res.writableEnded) {
+          res.write(`event: ${event}
 data: ${JSON.stringify(data)}
 
 `);
-    }
-  };
-  try {
-    const {
-      messages,
-      materia = "Laboral",
-      mode = "Pro",
-      documentContext = "",
-      expedienteContext = ""
-    } = req.body || {};
-    if (!messages || !Array.isArray(messages) || messages.length === 0) {
-      return res.status(400).json({ error: "Se requiere el historial de mensajes." });
-    }
-    if (!ai) {
-      return res.status(503).json({
-        error: "El servicio de IA (GEMINI_API_KEY) no est\xE1 configurado en el servidor.",
-        code: "MISSING_API_KEY"
-      });
-    }
-    const sanitizedMessages = messages.filter((m) => {
-      return typeof m === "object" && m !== null && typeof m.text === "string" && m.text.trim().length > 0;
-    }).slice(-20);
-    if (sanitizedMessages.length === 0) {
-      return res.status(400).json({ error: "El mensaje no puede estar vac\xEDo." });
-    }
-    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-    res.setHeader("Cache-Control", "no-cache, no-transform");
-    res.setHeader("Connection", "keep-alive");
-    res.setHeader("X-Accel-Buffering", "no");
-    res.flushHeaders?.();
-    const t0 = Date.now();
-    const safeDocCtx = typeof documentContext === "string" ? documentContext : "";
-    const safeExpCtx = typeof expedienteContext === "string" ? expedienteContext : "";
-    const workspaceId = sanitizeWorkspaceId(req);
-    const expedienteRef = typeof req.body?.expedienteRef === "string" ? req.body.expedienteRef : void 0;
-    const lastUserText = [...sanitizedMessages].reverse().find((m) => m.role !== "ai")?.text || sanitizedMessages[sanitizedMessages.length - 1].text;
-    const privateChunks = retrievePrivateDocChunks({
-      workspaceId,
-      query: lastUserText,
-      expedienteRef,
-      limit: 4
-    });
-    const orchestrationPlan = planMultiAgentExecution({
-      query: lastUserText,
-      materia: String(materia),
-      mode: String(mode),
-      hasDocument: safeDocCtx.trim().length > 0 || privateChunks.length > 0,
-      hasExpediente: safeExpCtx.trim().length > 0,
-      privateChunks
-    });
-    const { complexityLevel, complexityReasons } = assessQueryComplexity({
-      query: lastUserText,
-      mode: String(mode),
-      documentContext: safeDocCtx,
-      expedienteContext: safeExpCtx,
-      messageCount: sanitizedMessages.length
-    });
-    sendSse("status", {
-      stage: "context",
-      stepIndex: 1,
-      totalSteps: 4,
-      progressPct: 12,
-      message: `Orquestador #151: ${orchestrationPlan.intentLabel} (${materia})...`,
-      detail: `${orchestrationPlan.selectedAgents.length} agentes \xB7 Perfiles ${orchestrationPlan.pyProfiles.map((p) => p.code).join(", ")}`,
-      complexityLevel,
-      complexityReasons,
-      orchestrationPlan,
-      elapsedMs: Date.now() - t0
-    });
-    sendSse("status", {
-      stage: "rag",
-      stepIndex: 2,
-      totalSteps: 4,
-      progressPct: 26,
-      message: `Indexando c\xF3digos vigentes y documentos del estudio en ${materia}...`,
-      detail: privateChunks.length > 0 ? `Consultando corpus oficial PY + ${privateChunks.length} fragmentos privados del estudio` : "Consultando corpus legal paraguayo y conectores disponibles",
-      complexityLevel,
-      complexityReasons,
-      orchestrationPlan,
-      elapsedMs: Date.now() - t0
-    });
-    const { contextBlock, ragTrace } = await retrieveNormativeContext(lastUserText, String(materia));
-    if (clientClosed) {
-      stopThinkingHeartbeat();
-      return res.end();
-    }
-    sendSse("status", {
-      stage: "rag",
-      stepIndex: 2,
-      totalSteps: 4,
-      progressPct: 42,
-      message: ragTrace.retrievedCount > 0 || privateChunks.length > 0 ? `${ragTrace.retrievedCount} norma(s) PY y ${privateChunks.length} fragmento(s) privados recuperados` : `Contexto base de ${materia} preparado`,
-      detail: `Grounding: ${ragTrace.groundingMode} \xB7 Aislamiento #155: ${workspaceId}`,
-      complexityLevel,
-      complexityReasons,
-      orchestrationPlan,
-      ragTrace,
-      elapsedMs: Date.now() - t0
-    });
-    const privateDocBlock = privateChunks.length > 0 ? `Fragmentos privados recuperados del estudio (workspace aislado ${workspaceId}; citar como [Archivo \xB7 Frag. X]):
-` + privateChunks.map((c) => `[${c.docName} \xB7 Frag. ${c.chunkIndex} \xB7 P\xE1g. ~${c.pageEstimate}]: ${c.text}`).join("\n") : "";
-    const orchestrationDirective = `Directiva Orquestador (#151): Intenci\xF3n=${orchestrationPlan.intentLabel} | Perfiles PY=${orchestrationPlan.pyProfiles.map((p) => `${p.code} (${p.cautionNote})`).join(" ; ")}. Separa claramente hechos aportados, fuentes oficiales verificadas, inferencias jur\xEDdicas y datos que requieran confirmaci\xF3n en BACN/CSJ.`;
-    const { modelName, contents, config } = buildChatGenerationPayload({
-      messages: sanitizedMessages,
-      materia: String(materia),
-      mode: String(mode),
-      documentContext: safeDocCtx,
-      expedienteContext: safeExpCtx,
-      ragContextBlock: contextBlock,
-      privateDocBlock,
-      orchestrationDirective
-    });
-    let usedModel = modelName;
-    let activeThinkingLevel = String(mode) === "Research" ? "HIGH" : String(mode) === "Fast" ? "Baja latencia" : "LOW";
-    sendSse("status", {
-      stage: "thinking",
-      stepIndex: 3,
-      totalSteps: 4,
-      progressPct: 54,
-      message: String(mode) === "Research" ? `Razonamiento jur\xEDdico profundo con ${usedModel} (Thinking HIGH)...` : `Analizando fundamentos jur\xEDdicos con ${usedModel} (${mode})...`,
-      detail: "Verificando vigencia normativa, jerarqu\xEDa Art. 137 CN y fuentes oficiales",
-      complexityLevel,
-      complexityReasons,
-      modelUsed: usedModel,
-      thinkingLevel: activeThinkingLevel,
-      ragTrace,
-      elapsedMs: Date.now() - t0
-    });
-    let heartbeatTick = 0;
-    const thinkingMessages = [
-      "Contrastando art\xEDculos aplicables y control de vigencia normativa...",
-      "Verificando competencias, plazos y fuentes oficiales (BACN / PJ / CSJ)...",
-      "Estructurando fundamentaci\xF3n jur\xEDdica y citas verificables..."
-    ];
-    thinkingHeartbeat = setInterval(() => {
-      if (clientClosed || res.writableEnded) {
-        stopThinkingHeartbeat();
-        return;
-      }
-      heartbeatTick += 1;
-      const pct = Math.min(72, 54 + heartbeatTick * 4);
-      sendSse("status", {
-        stage: "thinking",
-        stepIndex: 3,
-        totalSteps: 4,
-        progressPct: pct,
-        message: thinkingMessages[(heartbeatTick - 1) % thinkingMessages.length],
-        detail: `${usedModel} \xB7 Thinking ${activeThinkingLevel}`,
-        complexityLevel,
-        complexityReasons,
-        modelUsed: usedModel,
-        thinkingLevel: activeThinkingLevel,
-        ragTrace,
-        elapsedMs: Date.now() - t0
-      });
-    }, 1800);
-    let stream;
-    try {
-      stream = await ai.models.generateContentStream({
-        model: usedModel,
-        contents,
-        config
-      });
-    } catch (primaryErr) {
-      if (isTransientUpstreamError(primaryErr)) {
-        await new Promise((r) => setTimeout(r, 600));
+        }
+      };
+      try {
+        const parsed = ChatRequestSchema.safeParse(req.body);
+        if (!parsed.success) {
+          return res.status(400).json({ error: "Solicitud de chat inv\xE1lida." });
+        }
+        const { messages, materia, mode, documentContext, expedienteContext, expedienteRef } = parsed.data;
+        const tenantId = req.auth.tenant.id;
+        const provider = resolveAIProvider();
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("Connection", "keep-alive");
+        res.setHeader("X-Accel-Buffering", "no");
+        res.flushHeaders?.();
+        const t0 = Date.now();
+        const lastUserText = [...messages].reverse().find((m) => m.role !== "ai")?.text || messages[messages.length - 1].text;
+        const privateChunks = await retrievePrivateDocChunks({
+          tenantId,
+          query: lastUserText,
+          expedienteRef,
+          limit: 4,
+          aiProvider: provider
+        });
+        const orchestrationPlan = planMultiAgentExecution({
+          query: lastUserText,
+          materia,
+          mode,
+          hasDocument: documentContext.trim().length > 0 || privateChunks.length > 0,
+          hasExpediente: expedienteContext.trim().length > 0,
+          privateChunks
+        });
+        const { complexityLevel, complexityReasons } = assessQueryComplexity({
+          query: lastUserText,
+          mode,
+          documentContext,
+          expedienteContext,
+          messageCount: messages.length
+        });
+        sendSse("status", {
+          stage: "context",
+          stepIndex: 1,
+          totalSteps: 4,
+          progressPct: 14,
+          message: `Orquestador #151: ${orchestrationPlan.intentLabel} (${materia})...`,
+          detail: `${orchestrationPlan.selectedAgents.length} agentes \xB7 Proveedor ${provider.id}`,
+          complexityLevel,
+          complexityReasons,
+          orchestrationPlan,
+          elapsedMs: Date.now() - t0
+        });
+        const { contextBlock, ragTrace } = await retrieveNormativeContextHybrid({
+          query: lastUserText,
+          materia,
+          aiProvider: provider
+        });
         if (clientClosed) {
           stopThinkingHeartbeat();
           return res.end();
         }
-        const fallbackMode = String(mode) === "Fast" || String(mode) === "Research" ? "Pro" : String(mode);
-        const fallbackPayload = buildChatGenerationPayload({
-          messages: sanitizedMessages,
-          materia: String(materia),
-          mode: fallbackMode,
-          documentContext: safeDocCtx,
-          expedienteContext: safeExpCtx,
-          ragContextBlock: contextBlock,
-          privateDocBlock,
-          orchestrationDirective
+        sendSse("status", {
+          stage: "rag",
+          stepIndex: 2,
+          totalSteps: 4,
+          progressPct: 40,
+          message: ragTrace.retrievedCount > 0 || privateChunks.length > 0 ? `${ragTrace.retrievedCount} norma(s) PY y ${privateChunks.length} fragmento(s) privados recuperados` : `Contexto base de ${materia} preparado`,
+          detail: `Grounding: ${ragTrace.groundingMode} \xB7 Aislamiento #155: ${req.auth.tenant.name}`,
+          complexityLevel,
+          complexityReasons,
+          orchestrationPlan,
+          ragTrace,
+          elapsedMs: Date.now() - t0
         });
-        usedModel = fallbackPayload.modelName;
-        activeThinkingLevel = "LOW";
+        const privateDocBlock = privateChunks.length > 0 ? `Fragmentos privados recuperados del estudio:
+` + privateChunks.map((c) => `[${c.docName} \xB7 Frag. ${c.chunkIndex} \xB7 P\xE1g. ~${c.pageEstimate}]: ${c.text}`).join("\n") : "";
+        const systemParts = [
+          SYSTEM_INSTRUCTION_BASE,
+          `Fuero / Materia seleccionada: ${materia}.`,
+          `Modo de an\xE1lisis solicitado: ${mode}.`,
+          contextBlock,
+          `Directiva Orquestador (#151): Intenci\xF3n=${orchestrationPlan.intentLabel} | Perfiles PY=${orchestrationPlan.pyProfiles.map((p) => `${p.code} (${p.cautionNote})`).join(" ; ")}.`
+        ];
+        if (privateDocBlock) systemParts.push(privateDocBlock);
+        if (expedienteContext.trim()) {
+          systemParts.push(`Contexto del expediente activo:
+${expedienteContext.trim().slice(0, 4e3)}`);
+        }
+        if (documentContext.trim()) {
+          systemParts.push(`Documento adjunto:
+"""
+${documentContext.trim().slice(0, 1e4)}
+"""`);
+        }
         sendSse("status", {
           stage: "thinking",
           stepIndex: 3,
           totalSteps: 4,
-          progressPct: 58,
-          message: `Reasignando an\xE1lisis a ${usedModel} (${fallbackMode}) por demanda temporal...`,
-          detail: "Continuando razonamiento sin p\xE9rdida de contexto",
+          progressPct: 56,
+          message: `Consultando proveedor IA (${provider.id}) en ${materia}...`,
+          detail: "Verificando vigencia normativa, jerarqu\xEDa Art. 137 CN y fuentes oficiales",
           complexityLevel,
           complexityReasons,
-          modelUsed: usedModel,
-          thinkingLevel: activeThinkingLevel,
           ragTrace,
           elapsedMs: Date.now() - t0
         });
-        stream = await ai.models.generateContentStream({
-          model: usedModel,
-          contents: fallbackPayload.contents,
-          config: fallbackPayload.config
-        });
-      } else {
-        throw primaryErr;
-      }
-    }
-    let fullText = "";
-    let hasStartedStreaming = false;
-    for await (const chunk of stream) {
-      if (clientClosed || res.writableEnded) {
-        break;
-      }
-      const delta = chunk.text || "";
-      if (delta) {
-        if (!hasStartedStreaming) {
-          hasStartedStreaming = true;
-          stopThinkingHeartbeat();
+        let heartbeatTick = 0;
+        thinkingHeartbeat = setInterval(() => {
+          if (clientClosed || res.writableEnded) {
+            stopThinkingHeartbeat();
+            return;
+          }
+          heartbeatTick += 1;
           sendSse("status", {
-            stage: "streaming",
-            stepIndex: 4,
+            stage: "thinking",
+            stepIndex: 3,
             totalSteps: 4,
-            progressPct: 78,
-            message: "Redactando respuesta jur\xEDdica fundamentada en vivo...",
-            detail: `Streaming activo \xB7 ${usedModel}`,
+            progressPct: Math.min(72, 56 + heartbeatTick * 4),
+            message: "Contrastando art\xEDculos aplicables y fuentes oficiales (BACN / PJ / CSJ)...",
+            detail: `Proveedor ${provider.id} \xB7 Modo ${mode}`,
             complexityLevel,
             complexityReasons,
-            modelUsed: usedModel,
-            thinkingLevel: activeThinkingLevel,
             ragTrace,
             elapsedMs: Date.now() - t0
           });
+        }, 1800);
+        let fullText = "";
+        let usedModel = "";
+        let hasStartedStreaming = false;
+        for await (const chunk of provider.streamChat({
+          mode,
+          systemInstruction: systemParts.join("\n\n"),
+          messages,
+          signal: abortController.signal,
+          tenantId,
+          endpoint: "/api/chat/stream"
+        })) {
+          if (clientClosed || res.writableEnded) break;
+          usedModel = chunk.modelUsed;
+          if (chunk.delta) {
+            if (!hasStartedStreaming) {
+              hasStartedStreaming = true;
+              stopThinkingHeartbeat();
+              sendSse("status", {
+                stage: "streaming",
+                stepIndex: 4,
+                totalSteps: 4,
+                progressPct: 78,
+                message: "Redactando respuesta jur\xEDdica fundamentada en vivo...",
+                detail: `Streaming activo \xB7 ${usedModel} (${chunk.provider})`,
+                complexityLevel,
+                complexityReasons,
+                modelUsed: usedModel,
+                ragTrace,
+                elapsedMs: Date.now() - t0
+              });
+            }
+            fullText += chunk.delta;
+            const charCount = fullText.length;
+            const wordCount = fullText.trim() ? fullText.trim().split(/\s+/).length : 0;
+            sendSse("chunk", { delta: chunk.delta, charCount, wordCount });
+          }
         }
-        fullText += delta;
-        const charCount = fullText.length;
-        const wordCount = fullText.trim() ? fullText.trim().split(/\s+/).length : 0;
-        sendSse("chunk", { delta, charCount, wordCount });
+        stopThinkingHeartbeat();
+        if (clientClosed) return res.end();
+        const trimmed = fullText.trim();
+        if (!trimmed) {
+          sendSse("error", {
+            error: "El proveedor de IA no devolvi\xF3 contenido legible para esta consulta.",
+            code: "EMPTY_RESPONSE"
+          });
+          return res.end();
+        }
+        const citation = buildCitationFromResponse(trimmed, materia);
+        const verificationReport = verifyLegalResponse({
+          responseText: trimmed,
+          materia,
+          retrievedRefs: ragTrace.retrievedRefs,
+          privateChunks
+        });
+        await recordAuditEvent(tenantId, {
+          actor: `${req.auth.user.email} \xB7 /api/chat/stream`,
+          action: `Consulta SSE (${orchestrationPlan.intentLabel})`,
+          category: "consulta_ia",
+          materia,
+          agentsInvoked: orchestrationPlan.selectedAgents.map((a) => `${a.catalogId} ${a.name}`),
+          expedienteRef,
+          sourcesUsed: ragTrace.retrievedRefs.map((r) => `${r.ley} ${r.numero}`),
+          verificationStatus: verificationReport.requiresOfficialVerification.length > 0 ? "con_advertencias" : "verificado",
+          summary: lastUserText.slice(0, 140)
+        });
+        sendSse("done", {
+          text: trimmed,
+          citation,
+          materia,
+          modelUsed: usedModel,
+          providerUsed: provider.id,
+          complexityLevel,
+          complexityReasons,
+          ragTrace,
+          orchestrationPlan,
+          verificationReport,
+          charCount: trimmed.length,
+          wordCount: trimmed.split(/\s+/).length,
+          timingMs: Date.now() - t0
+        });
+        return res.end();
+      } catch (error) {
+        stopThinkingHeartbeat();
+        const formatted = formatProviderErrorResponse(error);
+        if (!res.headersSent) {
+          return res.status(formatted.statusCode).json(formatted.body);
+        }
+        sendSse("error", formatted.body);
+        return res.end();
       }
     }
-    stopThinkingHeartbeat();
-    if (clientClosed) {
-      return res.end();
-    }
-    const trimmed = fullText.trim();
-    if (!trimmed) {
-      sendSse("error", {
-        error: "El modelo no devolvi\xF3 contenido legible para esta consulta.",
-        code: "EMPTY_RESPONSE"
-      });
-      return res.end();
-    }
-    const citation = buildCitationFromResponse(trimmed, String(materia));
-    const verificationReport = verifyLegalResponse({
-      responseText: trimmed,
-      materia: String(materia),
-      retrievedRefs: ragTrace.retrievedRefs,
-      privateChunks
-    });
-    const finalWordCount = trimmed.split(/\s+/).length;
-    recordAuditEvent(workspaceId, {
-      actor: "LEXIA AI \xB7 /api/chat/stream",
-      action: `Consulta SSE (${orchestrationPlan.intentLabel})`,
-      category: "consulta_ia",
-      materia: String(materia),
-      agentsInvoked: orchestrationPlan.selectedAgents.map((a) => `${a.catalogId} ${a.name}`),
-      expedienteRef,
-      sourcesUsed: ragTrace.retrievedRefs.map((r) => `${r.ley} ${r.numero}`),
-      verificationStatus: verificationReport.requiresOfficialVerification.length > 0 ? "con_advertencias" : "verificado",
-      summary: lastUserText.slice(0, 140)
-    });
-    sendSse("done", {
-      text: trimmed,
-      citation,
-      materia,
-      modelUsed: usedModel,
-      thinkingLevel: activeThinkingLevel,
-      complexityLevel,
-      complexityReasons,
-      ragTrace,
-      orchestrationPlan,
-      verificationReport,
-      charCount: trimmed.length,
-      wordCount: finalWordCount,
-      timingMs: Date.now() - t0
-    });
-    return res.end();
-  } catch (error) {
-    stopThinkingHeartbeat();
-    console.error("Chat Stream API Error:", error);
-    const message = formatFriendlyUpstreamError(error);
-    if (!res.headersSent) {
-      return res.status(isTransientUpstreamError(error) ? 503 : 500).json({
-        error: message,
-        code: isTransientUpstreamError(error) ? "UPSTREAM_UNAVAILABLE" : "UPSTREAM_ERROR"
-      });
-    }
-    sendSse("error", { error: message, code: "UPSTREAM_ERROR" });
-    return res.end();
-  }
-});
-app.post("/api/analyze-document", aiRateLimiter, async (req, res) => {
-  try {
-    const { documentText, documentName = "Documento jur\xEDdico" } = req.body || {};
-    if (typeof documentText !== "string" || !documentText.trim()) {
-      return res.status(400).json({ error: "Se requiere el texto del documento para analizarlo." });
-    }
-    if (!ai) {
-      return res.status(503).json({
-        error: "El an\xE1lisis documental con IA requiere configurar GEMINI_API_KEY en el servidor.",
-        code: "MISSING_API_KEY"
-      });
-    }
-    const profile = MODEL_MODE_PROFILES.AnalisisDocumental;
-    const prompt = `Analiza el siguiente documento jur\xEDdico ("${String(documentName).slice(0, 120)}") bajo la legislaci\xF3n vigente de la Rep\xFAblica del Paraguay.
+  );
+  app.post(
+    "/api/analyze-document",
+    requireAuth,
+    csrfGuard,
+    aiRateLimiter,
+    async (req, res) => {
+      try {
+        const { documentText, documentName = "Documento jur\xEDdico" } = req.body || {};
+        if (typeof documentText !== "string" || !documentText.trim()) {
+          return res.status(400).json({ error: "Se requiere el texto del documento para analizarlo." });
+        }
+        const provider = resolveAIProvider();
+        const prompt = `Analiza el siguiente documento jur\xEDdico ("${String(documentName).slice(0, 120)}") bajo la legislaci\xF3n vigente de la Rep\xFAblica del Paraguay.
 Reglas:
 - Distingue estrictamente entre hechos literales del texto y riesgos jur\xEDdicos detectados.
 - No inventes fechas, art\xEDculos ni cl\xE1usulas que no surjan del documento.
-- Si el texto es insuficiente o no contiene fechas/cl\xE1usulas, ind\xEDcalo expl\xEDcitamente.
 
 Documento:
 """
 ${documentText.slice(0, 14e3)}
 """`;
-    const runAnalyze = () => ai.models.generateContent({
-      model: profile.model,
-      contents: prompt,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION_BASE,
-        responseMimeType: "application/json",
-        thinkingConfig: {
-          thinkingLevel: profile.thinkingLevel || ThinkingLevel.LOW
-        },
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            resumen: {
-              type: Type.STRING,
-              description: "Resumen breve y objetivo del documento analizado."
+        const result = await provider.generateJson({
+          mode: "AnalisisDocumental",
+          systemInstruction: SYSTEM_INSTRUCTION_BASE,
+          prompt,
+          tenantId: req.auth.tenant.id,
+          endpoint: "/api/analyze-document",
+          schema: {
+            type: "object",
+            properties: {
+              resumen: { type: "string" },
+              risks: { type: "array" },
+              dates: { type: "array" },
+              vigencia: { type: "object" },
+              suggestedQuestions: { type: "array" }
             },
-            risks: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  lvl: { type: Type.STRING, description: "alto, medio o bajo" },
-                  t: { type: Type.STRING, description: "T\xEDtulo de la observaci\xF3n o riesgo" },
-                  d: { type: Type.STRING, description: "Fundamentaci\xF3n jur\xEDdica paraguaya" },
-                  art: { type: Type.STRING, description: "Art\xEDculo o normativa aplicable" }
-                }
-              }
-            },
-            dates: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  label: { type: Type.STRING },
-                  value: { type: Type.STRING },
-                  desc: { type: Type.STRING }
-                }
-              }
-            },
-            vigencia: {
-              type: Type.OBJECT,
-              properties: {
-                label: { type: Type.STRING },
-                value: { type: Type.STRING },
-                desc: { type: Type.STRING }
-              }
-            },
-            suggestedQuestions: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING }
-            }
+            required: ["resumen", "risks", "dates", "vigencia", "suggestedQuestions"]
           }
+        });
+        return res.json(result.data);
+      } catch (err) {
+        const formatted = formatProviderErrorResponse(err);
+        return res.status(formatted.statusCode).json(formatted.body);
+      }
+    }
+  );
+  app.post(
+    "/api/draft-document",
+    requireAuth,
+    csrfGuard,
+    aiRateLimiter,
+    async (req, res) => {
+      try {
+        const { docType, materia = "Laboral", fields = {} } = req.body || {};
+        if (!docType || typeof docType !== "string") {
+          return res.status(400).json({ error: "Se requiere el tipo de documento jur\xEDdico." });
         }
-      }
-    });
-    let response;
-    try {
-      response = await runAnalyze();
-    } catch (firstErr) {
-      if (isTransientUpstreamError(firstErr)) {
-        await new Promise((r) => setTimeout(r, 600));
-        response = await runAnalyze();
-      } else {
-        throw firstErr;
-      }
-    }
-    const parsed = JSON.parse((response.text || "{}").trim());
-    return res.json(parsed);
-  } catch (err) {
-    console.error("Document analysis error:", err);
-    const statusCode = isTransientUpstreamError(err) ? 503 : 500;
-    return res.status(statusCode).json({
-      error: formatFriendlyUpstreamError(err),
-      code: isTransientUpstreamError(err) ? "UPSTREAM_UNAVAILABLE" : "UPSTREAM_ERROR"
-    });
-  }
-});
-app.post("/api/draft-document", aiRateLimiter, async (req, res) => {
-  try {
-    const { docType, materia = "Laboral", fields = {} } = req.body || {};
-    if (!docType || typeof docType !== "string") {
-      return res.status(400).json({ error: "Se requiere el tipo de documento jur\xEDdico." });
-    }
-    if (!ai) {
-      return res.status(503).json({
-        error: "La redacci\xF3n asistida con IA requiere configurar GEMINI_API_KEY en el servidor.",
-        code: "MISSING_API_KEY"
-      });
-    }
-    const profile = MODEL_MODE_PROFILES.RedactorForense;
-    const serializedFields = JSON.stringify(fields, null, 2).slice(0, 6e3);
-    const prompt = `Redacta un borrador formal en espa\xF1ol forense de la Rep\xFAblica del Paraguay para el tipo de escrito: "${docType}" (Materia: ${materia}).
+        const provider = resolveAIProvider();
+        const serializedFields = JSON.stringify(fields, null, 2).slice(0, 6e3);
+        const prompt = `Redacta un borrador formal en espa\xF1ol forense de la Rep\xFAblica del Paraguay para el tipo de escrito: "${docType}" (Materia: ${materia}).
 Datos proporcionados por el abogado:
 ${serializedFields}
 
 Reglas obligatorias:
 1. NO inventes n\xFAmeros de c\xE9dula, RUC, matr\xEDculas, domicilios, fechas, montos ni hechos que no figuren en los datos.
 2. Donde falte un dato obligatorio, coloca exactamente el marcador [COMPLETAR: descripci\xF3n del dato].
-3. Usa la estructura procesal o contractual paraguaya vigente (Encabezado, Objeto, Hechos/Antecedentes, Derecho con art\xEDculos vigentes aplicables, Petitorio/Cl\xE1usulas).`;
-    const runDraft = () => ai.models.generateContent({
-      model: profile.model,
-      contents: prompt,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION_BASE,
-        thinkingConfig: {
-          thinkingLevel: profile.thinkingLevel || ThinkingLevel.LOW
-        }
-      }
-    });
-    let response;
-    try {
-      response = await runDraft();
-    } catch (firstErr) {
-      if (isTransientUpstreamError(firstErr)) {
-        await new Promise((r) => setTimeout(r, 600));
-        response = await runDraft();
-      } else {
-        throw firstErr;
-      }
-    }
-    return res.json({
-      draftText: (response.text || "").trim(),
-      modelUsed: profile.model
-    });
-  } catch (err) {
-    console.error("Draft document error:", err);
-    const statusCode = isTransientUpstreamError(err) ? 503 : 500;
-    return res.status(statusCode).json({
-      error: formatFriendlyUpstreamError(err),
-      code: isTransientUpstreamError(err) ? "UPSTREAM_UNAVAILABLE" : "UPSTREAM_ERROR"
-    });
-  }
-});
-app.post("/api/lead-webhook", (req, res) => {
-  const leadData = req.body || {};
-  if (!leadData.nombre || !leadData.whatsapp) {
-    return res.status(400).json({
-      status: "error",
-      message: "Nombre y WhatsApp son obligatorios."
-    });
-  }
-  console.log("[LEAD REGISTRADO - LexIAParaguay]:", {
-    area: leadData.area,
-    tipo: leadData.tipo,
-    timestampOficialPy: leadData.timestampOficialPy
-  });
-  return res.json({
-    status: "success",
-    receivedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    message: "Consulta registrada correctamente en el servidor de LexIAParaguay."
-  });
-});
-app.get("/api/agents/governance", (req, res) => {
-  const workspaceId = sanitizeWorkspaceId(req);
-  const summary = getOrchestratorSummary();
-  return res.json({
-    platform: "LexIAParaguay",
-    workspaceId,
-    summary,
-    paraguayProfiles: PARAGUAY_PROFILES,
-    agents: AGENT_CATALOG_54,
-    aiConfigured: Boolean(ai),
-    externalConnectors: {
-      supabase: Boolean(getSupabaseServerConfig()),
-      firecrawl: Boolean(process.env.FIRECRAWL_API_KEY?.trim()),
-      mcp: Boolean(process.env.MCP_SERVER_URL?.trim()),
-      fastApi: Boolean(getSafeFastApiBaseUrl()),
-      pjSgt: false,
-      dgrp: false
-    }
-  });
-});
-app.get("/api/documents/indexed", (req, res) => {
-  const workspaceId = sanitizeWorkspaceId(req);
-  return res.json({
-    workspaceId,
-    documents: listIndexedDocuments(workspaceId)
-  });
-});
-app.delete("/api/documents/indexed/:docId", (req, res) => {
-  const workspaceId = sanitizeWorkspaceId(req);
-  const deleted = deleteIndexedDocument(workspaceId, req.params.docId);
-  return res.json({ deleted, workspaceId });
-});
-app.post("/api/documents/ocr-extract", aiRateLimiter, async (req, res) => {
-  try {
-    const workspaceId = sanitizeWorkspaceId(req);
-    const {
-      fileName = "Documento.pdf",
-      mimeType,
-      base64Data,
-      rawText,
-      expedienteRef = "Sin vincular",
-      sha256,
-      autoIndex = true
-    } = req.body || {};
-    if (!base64Data && (!rawText || typeof rawText !== "string" || !rawText.trim())) {
-      return res.status(400).json({
-        error: "Se requiere un archivo (PDF/imagen en base64) o texto documental para procesar OCR."
-      });
-    }
-    if (typeof base64Data === "string" && base64Data.length > 9e6) {
-      return res.status(400).json({
-        error: "El archivo excede el tama\xF1o m\xE1ximo permitido (aprox. 6 MB) para procesamiento OCR en l\xEDnea."
-      });
-    }
-    if (!ai) {
-      if (rawText && typeof rawText === "string" && rawText.trim() && !base64Data) {
-        const indexed = indexPrivateDocument({
-          workspaceId,
-          docName: String(fileName).slice(0, 120),
-          docType: "Texto indexado local",
-          expedienteRef: String(expedienteRef),
-          text: rawText.trim(),
-          sha256: typeof sha256 === "string" ? sha256 : void 0
+3. Usa la estructura procesal o contractual paraguaya vigente (Encabezado, Objeto, Hechos/Antecedentes, Derecho, Petitorio/Cl\xE1usulas).`;
+        const aiRes = await provider.generateText({
+          mode: "RedactorForense",
+          systemInstruction: SYSTEM_INSTRUCTION_BASE,
+          prompt,
+          tenantId: req.auth.tenant.id,
+          endpoint: "/api/draft-document"
         });
         return res.json({
-          extractedText: rawText.trim(),
-          classification: { docType: "Texto plano", fueroProbable: "General", confidence: "baja (sin GEMINI_API_KEY)" },
-          entities: { parties: [], dates: [], expedienteNumbers: [], amountsGs: [], obligations: [] },
-          summary: "Texto indexado localmente sin extracci\xF3n sem\xE1ntica IA (GEMINI_API_KEY no configurada).",
-          readableQuality: "media",
-          notes: "Indexado en RAG privado del estudio.",
-          indexedDoc: indexed.meta
+          draftText: aiRes.text,
+          modelUsed: aiRes.modelUsed,
+          providerUsed: aiRes.provider
+        });
+      } catch (err) {
+        const formatted = formatProviderErrorResponse(err);
+        return res.status(formatted.statusCode).json(formatted.body);
+      }
+    }
+  );
+  app.post("/api/lead-webhook", (req, res) => {
+    const LeadSchema = z.object({
+      nombre: z.string().trim().min(2).max(120),
+      whatsapp: z.string().trim().min(6).max(40),
+      area: z.string().trim().max(80).optional(),
+      tipo: z.string().trim().max(80).optional(),
+      timestampOficialPy: z.string().trim().max(80).optional()
+    });
+    const parsed = LeadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        status: "error",
+        message: "Nombre y WhatsApp v\xE1lidos son obligatorios."
+      });
+    }
+    return res.json({
+      status: "success",
+      receivedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      message: "Consulta registrada correctamente en el servidor de LexIAParaguay."
+    });
+  });
+  app.get("/api/documents/indexed", requireAuth, async (req, res) => {
+    const tenantId = req.auth.tenant.id;
+    return res.json({
+      workspaceId: tenantId,
+      documents: await listIndexedDocuments(tenantId)
+    });
+  });
+  app.get("/api/documents/jobs/:jobId", requireAuth, async (req, res) => {
+    const job = await db.getIngestionJob(req.auth.tenant.id, req.params.jobId);
+    if (!job) {
+      return res.status(404).json({ error: "Trabajo de ingesta no encontrado." });
+    }
+    return res.json({ job });
+  });
+  app.get(
+    "/api/documents/indexed/:docId/download",
+    requireAuth,
+    async (req, res) => {
+      const tenantId = req.auth.tenant.id;
+      const meta = await getIndexedDocument(tenantId, req.params.docId);
+      if (!meta || !meta.storageKey) {
+        return res.status(404).json({ error: "Archivo privado no encontrado en este estudio." });
+      }
+      try {
+        const buf = readPrivateBufferFromDisk(tenantId, meta.storageKey);
+        if (!buf) {
+          return res.status(404).json({ error: "Archivo f\xEDsico no encontrado en almacenamiento." });
+        }
+        res.setHeader("Content-Type", meta.mimeType || "application/octet-stream");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${meta.docName.replace(/[^a-zA-Z0-9._-]/g, "_")}"`
+        );
+        return res.send(buf);
+      } catch (err) {
+        if (err instanceof DocumentUploadError) {
+          return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
+        return res.status(500).json({ error: "No se pudo descargar el documento." });
+      }
+    }
+  );
+  app.delete(
+    "/api/documents/indexed/:docId",
+    requireAuth,
+    csrfGuard,
+    requireRole(["owner", "admin", "abogado"]),
+    async (req, res) => {
+      const tenantId = req.auth.tenant.id;
+      const deletedDoc = await deleteIndexedDocument(tenantId, req.params.docId);
+      if (deletedDoc?.storageKey) {
+        deletePrivateFileFromDisk(tenantId, deletedDoc.storageKey);
+      }
+      return res.json({ deleted: Boolean(deletedDoc), workspaceId: tenantId });
+    }
+  );
+  app.post(
+    "/api/documents/ocr-extract",
+    requireAuth,
+    csrfGuard,
+    requireRole(["owner", "admin", "abogado", "asistente"]),
+    aiRateLimiter,
+    async (req, res) => {
+      const tenantId = req.auth.tenant.id;
+      const jobId = `job-${crypto6.randomUUID()}`;
+      const {
+        fileName = "Documento.pdf",
+        mimeType,
+        base64Data,
+        rawText,
+        expedienteRef = "Sin vincular",
+        autoIndex = true
+      } = req.body || {};
+      if (!base64Data && (!rawText || typeof rawText !== "string" || !rawText.trim())) {
+        return res.status(400).json({
+          error: "Se requiere un archivo (PDF/imagen en base64) o texto documental para procesar OCR."
         });
       }
-      return res.status(503).json({
-        error: "El OCR multimodal de PDF/imagen requiere GEMINI_API_KEY configurada en el servidor.",
-        code: "MISSING_API_KEY"
+      await db.createIngestionJob({
+        id: jobId,
+        tenantId,
+        fileName: String(fileName).slice(0, 140),
+        status: "recibido",
+        pagesProcessed: 0,
+        createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       });
+      try {
+        let buffer;
+        let declaredMime = typeof mimeType === "string" ? mimeType : void 0;
+        if (typeof base64Data === "string" && base64Data.trim()) {
+          const cleanB64 = base64Data.includes(",") ? base64Data.split(",")[1] : base64Data;
+          buffer = Buffer.from(cleanB64, "base64");
+        } else {
+          buffer = Buffer.from(String(rawText).trim(), "utf8");
+          declaredMime = "text/plain";
+        }
+        await db.updateIngestionJob(tenantId, jobId, { status: "procesando" });
+        const provider = resolveAIProvider();
+        const ocrResult = await runLocalOcrAndSemanticExtract(provider, {
+          fileName: String(fileName).slice(0, 140),
+          buffer,
+          declaredMime,
+          systemInstruction: SYSTEM_INSTRUCTION_BASE,
+          tenantId
+        });
+        const storedFile = savePrivateBufferToDisk({
+          tenantId,
+          buffer,
+          extension: getExtensionForMime(declaredMime || "application/octet-stream", String(fileName))
+        });
+        let indexedMeta = null;
+        if (autoIndex && ocrResult.extractedText.trim()) {
+          const indexed = await indexPrivateDocument({
+            tenantId,
+            docName: String(fileName).slice(0, 140),
+            docType: ocrResult.classification.docType || "Documento jur\xEDdico",
+            expedienteRef: String(expedienteRef),
+            mimeType: declaredMime || "application/octet-stream",
+            byteSize: buffer.byteLength,
+            storageKey: storedFile.storageKey,
+            text: ocrResult.extractedText,
+            pages: ocrResult.pages,
+            ocrMethod: ocrResult.ocrMethod,
+            ocrConfidence: ocrResult.ocrConfidence,
+            sha256: ocrResult.sha256,
+            summary: ocrResult.summary,
+            aiProvider: provider
+          });
+          indexedMeta = indexed.meta;
+        }
+        await db.updateIngestionJob(tenantId, jobId, {
+          status: "completado",
+          documentId: indexedMeta?.docId || null,
+          ocrMethod: ocrResult.ocrMethod,
+          pagesProcessed: ocrResult.pages.length
+        });
+        await recordAuditEvent(tenantId, {
+          actor: `${req.auth.user.email} \xB7 OCR #101-#104`,
+          action: `Procesamiento (${ocrResult.ocrMethod}) de "${String(fileName).slice(0, 60)}"`,
+          category: "ocr_documento",
+          materia: ocrResult.classification.fueroProbable || "Civil",
+          agentsInvoked: ["#101 Legal OCR", "#102 Classification", "#103 Extraction", "#104 Summarization"],
+          expedienteRef: String(expedienteRef),
+          sourcesUsed: indexedMeta ? [`${indexedMeta.docName} (${indexedMeta.chunkCount} fragmentos)`] : [],
+          verificationStatus: ocrResult.readableQuality === "parcial" ? "con_advertencias" : "verificado",
+          summary: ocrResult.summary.slice(0, 160)
+        });
+        return res.json({
+          ...ocrResult,
+          jobId,
+          indexedDoc: indexedMeta,
+          workspaceId: tenantId
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Error procesando documento.";
+        await db.updateIngestionJob(tenantId, jobId, {
+          status: "fallido",
+          errorMessage: msg.slice(0, 300)
+        });
+        if (err instanceof DocumentUploadError) {
+          return res.status(err.statusCode).json({ error: err.message, code: err.code, jobId });
+        }
+        const formatted = formatProviderErrorResponse(err);
+        return res.status(formatted.statusCode).json({ ...formatted.body, jobId });
+      }
     }
-    const ocrResult = await runMultimodalOcrAndExtract(ai, {
-      fileName: String(fileName),
-      mimeType: typeof mimeType === "string" ? mimeType : void 0,
-      base64Data: typeof base64Data === "string" ? base64Data : void 0,
-      rawText: typeof rawText === "string" ? rawText : void 0,
-      systemInstruction: SYSTEM_INSTRUCTION_BASE
-    });
-    let indexedMeta = null;
-    if (autoIndex && ocrResult.extractedText?.trim()) {
-      const indexed = indexPrivateDocument({
-        workspaceId,
-        docName: String(fileName).slice(0, 120),
-        docType: ocrResult.classification?.docType || "Documento jur\xEDdico",
-        expedienteRef: String(expedienteRef),
-        text: ocrResult.extractedText,
-        sha256: typeof sha256 === "string" ? sha256 : void 0,
-        summary: ocrResult.summary
-      });
-      indexedMeta = indexed.meta;
+  );
+  app.post(
+    "/api/documents/qa",
+    requireAuth,
+    csrfGuard,
+    aiRateLimiter,
+    async (req, res) => {
+      try {
+        const tenantId = req.auth.tenant.id;
+        const { question, expedienteRef, docId } = req.body || {};
+        if (typeof question !== "string" || !question.trim()) {
+          return res.status(400).json({ error: "Se requiere una pregunta para consultar los documentos." });
+        }
+        const provider = resolveAIProvider();
+        const qaResult = await runPrivateDocumentQA(provider, {
+          tenantId,
+          question: question.trim(),
+          expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
+          docId: typeof docId === "string" ? docId : void 0,
+          systemInstruction: SYSTEM_INSTRUCTION_BASE
+        });
+        await recordAuditEvent(tenantId, {
+          actor: `${req.auth.user.email} \xB7 #110 Document QA`,
+          action: "Consulta Q&A sobre documentos privados del estudio",
+          category: "ocr_documento",
+          materia: "Civil",
+          agentsInvoked: ["#110 Document Intelligence", "#155 Confidentiality"],
+          expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
+          sourcesUsed: qaResult.citations.map((c) => c.source),
+          verificationStatus: qaResult.confidenceLevel === "insuficiente" ? "con_advertencias" : "verificado",
+          summary: question.trim().slice(0, 140)
+        });
+        return res.json({ ...qaResult, workspaceId: tenantId });
+      } catch (err) {
+        const formatted = formatProviderErrorResponse(err);
+        return res.status(formatted.statusCode).json(formatted.body);
+      }
     }
-    recordAuditEvent(workspaceId, {
-      actor: "Motores #101-#104 \xB7 OCR y Extracci\xF3n",
-      action: `Procesamiento OCR e indexaci\xF3n de "${String(fileName).slice(0, 60)}"`,
-      category: "ocr_documento",
-      materia: ocrResult.classification?.fueroProbable || "Civil",
-      agentsInvoked: ["#101 Legal OCR", "#102 Classification", "#103 Extraction", "#104 Summarization"],
-      expedienteRef: String(expedienteRef),
-      sourcesUsed: indexedMeta ? [`${indexedMeta.docName} (${indexedMeta.chunkCount} fragmentos)`] : [],
-      verificationStatus: ocrResult.readableQuality === "parcial" ? "con_advertencias" : "verificado",
-      summary: ocrResult.summary.slice(0, 160)
-    });
-    return res.json({
-      ...ocrResult,
-      indexedDoc: indexedMeta,
-      workspaceId
-    });
-  } catch (err) {
-    console.error("OCR Extract API error:", err);
-    return res.status(isTransientUpstreamError(err) ? 503 : 500).json({
-      error: formatFriendlyUpstreamError(err),
-      code: isTransientUpstreamError(err) ? "UPSTREAM_UNAVAILABLE" : "UPSTREAM_ERROR"
-    });
-  }
-});
-app.post("/api/documents/qa", aiRateLimiter, async (req, res) => {
-  try {
-    const workspaceId = sanitizeWorkspaceId(req);
-    const { question, expedienteRef, docId } = req.body || {};
-    if (typeof question !== "string" || !question.trim()) {
-      return res.status(400).json({ error: "Se requiere una pregunta para consultar los documentos." });
-    }
-    if (!ai) {
-      return res.status(503).json({
-        error: "El motor de Q&A documental requiere GEMINI_API_KEY en el servidor.",
-        code: "MISSING_API_KEY"
-      });
-    }
-    const qaResult = await runPrivateDocumentQA(ai, {
-      workspaceId,
-      question: question.trim(),
-      expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
-      docId: typeof docId === "string" ? docId : void 0,
-      systemInstruction: SYSTEM_INSTRUCTION_BASE
-    });
-    recordAuditEvent(workspaceId, {
-      actor: "Agente #110 \xB7 Document Intelligence",
-      action: "Consulta Q&A sobre documentos privados del estudio",
-      category: "ocr_documento",
-      materia: "Civil",
-      agentsInvoked: ["#110 Document Intelligence", "#155 Confidentiality"],
-      expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
-      sourcesUsed: qaResult.citations.map((c) => c.source),
-      verificationStatus: qaResult.confidenceLevel === "insuficiente" ? "con_advertencias" : "verificado",
-      summary: question.trim().slice(0, 140)
-    });
-    return res.json({ ...qaResult, workspaceId });
-  } catch (err) {
-    console.error("Document QA error:", err);
-    return res.status(isTransientUpstreamError(err) ? 503 : 500).json({
-      error: formatFriendlyUpstreamError(err)
-    });
-  }
-});
-app.post("/api/contracts/analyze", aiRateLimiter, async (req, res) => {
-  try {
-    const workspaceId = sanitizeWorkspaceId(req);
-    const {
-      documentText,
-      documentName = "Contrato en revisi\xF3n",
-      partyRole = "Parte asesora",
-      expedienteRef,
-      sendToHumanReview = false
-    } = req.body || {};
-    if (typeof documentText !== "string" || !documentText.trim()) {
-      return res.status(400).json({ error: "Se requiere el texto del contrato para analizarlo." });
-    }
-    if (!ai) {
-      return res.status(503).json({
-        error: "El an\xE1lisis contractual requiere GEMINI_API_KEY en el servidor.",
-        code: "MISSING_API_KEY"
-      });
-    }
-    const analysis = await runContractAnalysis(ai, {
-      documentText,
-      documentName: String(documentName),
-      partyRole: String(partyRole),
-      systemInstruction: SYSTEM_INSTRUCTION_BASE
-    });
-    let humanReviewItem = null;
-    if (sendToHumanReview || analysis.overallRisk === "alto") {
-      humanReviewItem = createHumanReviewItem(workspaceId, {
-        title: `Revisi\xF3n Contractual: ${String(documentName).slice(0, 80)}`,
-        docType: analysis.contractType || "Contrato",
-        materia: "Civil",
-        expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
-        sourceAgent: "#21 Contract Analyzer / #23 Contract Risk",
-        riskLevel: analysis.overallRisk === "alto" ? "alto" : "medio",
-        contentPreview: `${analysis.objectSummary}
+  );
+  app.post(
+    "/api/contracts/analyze",
+    requireAuth,
+    csrfGuard,
+    aiRateLimiter,
+    async (req, res) => {
+      try {
+        const tenantId = req.auth.tenant.id;
+        const {
+          documentText,
+          documentName = "Contrato en revisi\xF3n",
+          partyRole = "Parte asesora",
+          expedienteRef,
+          sendToHumanReview = false
+        } = req.body || {};
+        if (typeof documentText !== "string" || !documentText.trim()) {
+          return res.status(400).json({ error: "Se requiere el texto del contrato para analizarlo." });
+        }
+        const provider = resolveAIProvider();
+        const analysis = await runContractAnalysis(provider, {
+          documentText,
+          documentName: String(documentName),
+          partyRole: String(partyRole),
+          systemInstruction: SYSTEM_INSTRUCTION_BASE,
+          tenantId
+        });
+        let humanReviewItem = null;
+        if (sendToHumanReview || analysis.overallRisk === "alto") {
+          humanReviewItem = await createHumanReviewItem(tenantId, {
+            title: `Revisi\xF3n Contractual: ${String(documentName).slice(0, 80)}`,
+            docType: analysis.contractType || "Contrato",
+            materia: "Civil",
+            expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
+            sourceAgent: "#21 Contract Analyzer / #23 Contract Risk",
+            riskLevel: analysis.overallRisk === "alto" ? "alto" : "medio",
+            contentPreview: `${analysis.objectSummary}
 
 Riesgos detectados (${analysis.riskMatrix.length}): ${analysis.riskMatrix.map((r) => `[${r.severity.toUpperCase()}] ${r.clauseTitle}: ${r.issue}`).join(" | ")}`,
-        validationWarnings: analysis.missingClauses
-      });
+            validationWarnings: analysis.missingClauses
+          });
+        }
+        await recordAuditEvent(tenantId, {
+          actor: `${req.auth.user.email} \xB7 #21/#23 Contratos`,
+          action: `An\xE1lisis contractual (${analysis.overallRisk}) en "${String(documentName).slice(0, 60)}"`,
+          category: "analisis_contrato",
+          materia: "Civil",
+          agentsInvoked: ["#21 Contract Analyzer", "#23 Contract Risk"],
+          expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
+          sourcesUsed: analysis.riskMatrix.map((r) => r.legalBasisPy).slice(0, 5),
+          verificationStatus: humanReviewItem ? "pendiente_revision" : "verificado",
+          summary: analysis.objectSummary.slice(0, 150)
+        });
+        return res.json({ ...analysis, humanReviewItem });
+      } catch (err) {
+        const formatted = formatProviderErrorResponse(err);
+        return res.status(formatted.statusCode).json(formatted.body);
+      }
     }
-    recordAuditEvent(workspaceId, {
-      actor: "Agentes #21 y #23 \xB7 Contratos",
-      action: `An\xE1lisis contractual (${analysis.overallRisk}) en "${String(documentName).slice(0, 60)}"`,
-      category: "analisis_contrato",
-      materia: "Civil",
-      agentsInvoked: ["#21 Contract Analyzer", "#23 Contract Risk"],
-      expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
-      sourcesUsed: analysis.riskMatrix.map((r) => r.legalBasisPy).slice(0, 5),
-      verificationStatus: humanReviewItem ? "pendiente_revision" : "verificado",
-      summary: analysis.objectSummary.slice(0, 150)
-    });
+  );
+  app.post(
+    "/api/cases/analyze",
+    requireAuth,
+    csrfGuard,
+    aiRateLimiter,
+    async (req, res) => {
+      try {
+        const tenantId = req.auth.tenant.id;
+        const { expediente, focus } = req.body || {};
+        if (!expediente || !expediente.caratula) {
+          return res.status(400).json({ error: "Se requieren los datos b\xE1sicos del expediente." });
+        }
+        const provider = resolveAIProvider();
+        const privateChunks = await retrievePrivateDocChunks({
+          tenantId,
+          query: `${expediente.caratula} ${expediente.notasMemoria || ""} ${focus || ""}`,
+          expedienteRef: expediente.expediente,
+          limit: 6,
+          aiProvider: provider
+        });
+        const caseResult = await runCaseAnalysis(provider, {
+          expediente: {
+            expediente: String(expediente.expediente || "S/N"),
+            caratula: String(expediente.caratula),
+            juzgado: String(expediente.juzgado || "A determinar"),
+            fuero: String(expediente.fuero || "Civil"),
+            estado: String(expediente.estado || "En tr\xE1mite"),
+            notasMemoria: String(expediente.notasMemoria || "")
+          },
+          privateChunks,
+          focus: typeof focus === "string" ? focus : void 0,
+          systemInstruction: SYSTEM_INSTRUCTION_BASE,
+          tenantId
+        });
+        await recordAuditEvent(tenantId, {
+          actor: `${req.auth.user.email} \xB7 #32/#37/#38 Casos`,
+          action: `Diagn\xF3stico estrat\xE9gico (${expediente.expediente})`,
+          category: "analisis_caso",
+          materia: String(expediente.fuero || "Civil"),
+          agentsInvoked: ["#32 Case Analysis", "#38 Timeline", "#106 Evidence Org", "#37 Evidence Analysis"],
+          expedienteRef: String(expediente.expediente || ""),
+          sourcesUsed: privateChunks.map((c) => `${c.docName} Frag.${c.chunkIndex}`),
+          verificationStatus: caseResult.evidenceGaps.length > 0 ? "con_advertencias" : "verificado",
+          summary: caseResult.executiveDiagnosis.slice(0, 150)
+        });
+        return res.json({
+          ...caseResult,
+          privateDocsAnalyzedCount: privateChunks.length
+        });
+      } catch (err) {
+        const formatted = formatProviderErrorResponse(err);
+        return res.status(formatted.statusCode).json(formatted.body);
+      }
+    }
+  );
+  app.post(
+    "/api/documents/validate",
+    requireAuth,
+    csrfGuard,
+    aiRateLimiter,
+    async (req, res) => {
+      try {
+        const tenantId = req.auth.tenant.id;
+        const {
+          draftText,
+          docType = "Escrito Judicial",
+          materia = "Civil",
+          expedienteRef,
+          submitForHumanReview = false
+        } = req.body || {};
+        if (typeof draftText !== "string" || !draftText.trim()) {
+          return res.status(400).json({ error: "Se requiere el texto del borrador para validar." });
+        }
+        const provider = resolveAIProvider();
+        const validation = await runDocumentValidation(provider, {
+          draftText,
+          docType: String(docType),
+          materia: String(materia),
+          systemInstruction: SYSTEM_INSTRUCTION_BASE,
+          tenantId
+        });
+        let humanReviewItem = null;
+        if (submitForHumanReview) {
+          humanReviewItem = await createHumanReviewItem(tenantId, {
+            title: `${String(docType)} (${String(materia)})`,
+            docType: String(docType),
+            materia: String(materia),
+            expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
+            sourceAgent: "#20 Legal Document Validator / #11 Drafting",
+            riskLevel: validation.missingPlaceholders.length > 0 ? "alto" : "medio",
+            contentPreview: draftText.slice(0, 2200),
+            validationWarnings: [
+              ...validation.missingPlaceholders.map((m) => `Campo pendiente: ${m}`),
+              ...validation.citationAlerts
+            ]
+          });
+        }
+        await recordAuditEvent(tenantId, {
+          actor: `${req.auth.user.email} \xB7 #19/#20 Validaci\xF3n`,
+          action: `Validaci\xF3n formal (${validation.scorePct}%) en ${String(docType)}`,
+          category: "validacion",
+          materia: String(materia),
+          agentsInvoked: ["#20 Legal Document Validator", "#19 Legal Style"],
+          expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
+          sourcesUsed: [],
+          verificationStatus: validation.missingPlaceholders.length > 0 ? "con_advertencias" : "verificado",
+          summary: `Puntaje ${validation.scorePct}% \xB7 Faltantes: ${validation.missingPlaceholders.length}`
+        });
+        return res.json({ ...validation, humanReviewItem });
+      } catch (err) {
+        const formatted = formatProviderErrorResponse(err);
+        return res.status(formatted.statusCode).json(formatted.body);
+      }
+    }
+  );
+  app.post(
+    "/api/intake/triage",
+    requireAuth,
+    csrfGuard,
+    aiRateLimiter,
+    async (req, res) => {
+      try {
+        const tenantId = req.auth.tenant.id;
+        const {
+          description,
+          clientName = "Solicitante",
+          clientType = "Persona F\xEDsica"
+        } = req.body || {};
+        if (typeof description !== "string" || !description.trim()) {
+          return res.status(400).json({ error: "Describe el motivo de la consulta para ejecutar el triage." });
+        }
+        const provider = resolveAIProvider();
+        const triage = await runClientTriage(provider, {
+          description,
+          clientName: String(clientName),
+          clientType: String(clientType),
+          systemInstruction: SYSTEM_INSTRUCTION_BASE,
+          tenantId
+        });
+        await recordAuditEvent(tenantId, {
+          actor: `${req.auth.user.email} \xB7 #112/#122/#128 Triage`,
+          action: `Triage completado (${triage.materiaRecomendada} \xB7 Urgencia: ${triage.urgencia})`,
+          category: "triage",
+          materia: triage.materiaRecomendada,
+          agentsInvoked: ["#112 Client Intake", "#122 Legal Triage", "#128 Document Collection"],
+          sourcesUsed: [],
+          verificationStatus: triage.urgencia === "critica_inmediata" ? "con_advertencias" : "verificado",
+          summary: triage.resumenEstructurado.slice(0, 150)
+        });
+        return res.json(triage);
+      } catch (err) {
+        const formatted = formatProviderErrorResponse(err);
+        return res.status(formatted.statusCode).json(formatted.body);
+      }
+    }
+  );
+  app.get("/api/human-review", requireAuth, async (req, res) => {
+    const tenantId = req.auth.tenant.id;
     return res.json({
-      ...analysis,
-      humanReviewItem
+      workspaceId: tenantId,
+      items: await listHumanReviews(tenantId)
     });
-  } catch (err) {
-    console.error("Contract analyze error:", err);
-    return res.status(isTransientUpstreamError(err) ? 503 : 500).json({
-      error: formatFriendlyUpstreamError(err)
-    });
-  }
-});
-app.post("/api/cases/analyze", aiRateLimiter, async (req, res) => {
-  try {
-    const workspaceId = sanitizeWorkspaceId(req);
-    const { expediente, focus } = req.body || {};
-    if (!expediente || !expediente.caratula) {
-      return res.status(400).json({ error: "Se requieren los datos b\xE1sicos del expediente." });
-    }
-    if (!ai) {
-      return res.status(503).json({
-        error: "El an\xE1lisis integral de expediente requiere GEMINI_API_KEY en el servidor.",
-        code: "MISSING_API_KEY"
-      });
-    }
-    const privateChunks = retrievePrivateDocChunks({
-      workspaceId,
-      query: `${expediente.caratula} ${expediente.notasMemoria || ""} ${focus || ""}`,
-      expedienteRef: expediente.expediente,
-      limit: 6
-    });
-    const caseResult = await runCaseAnalysis(ai, {
-      expediente: {
-        expediente: String(expediente.expediente || "S/N"),
-        caratula: String(expediente.caratula),
-        juzgado: String(expediente.juzgado || "A determinar"),
-        fuero: String(expediente.fuero || "Civil"),
-        estado: String(expediente.estado || "En tr\xE1mite"),
-        notasMemoria: String(expediente.notasMemoria || "")
-      },
-      privateChunks,
-      focus: typeof focus === "string" ? focus : void 0,
-      systemInstruction: SYSTEM_INSTRUCTION_BASE
-    });
-    recordAuditEvent(workspaceId, {
-      actor: "Agentes #32, #37, #38 y #106 \xB7 Casos",
-      action: `Diagn\xF3stico estrat\xE9gico y matriz probatoria (${expediente.expediente})`,
-      category: "analisis_caso",
-      materia: String(expediente.fuero || "Civil"),
-      agentsInvoked: ["#32 Case Analysis", "#38 Timeline", "#106 Evidence Org", "#37 Evidence Analysis"],
-      expedienteRef: String(expediente.expediente || ""),
-      sourcesUsed: privateChunks.map((c) => `${c.docName} Frag.${c.chunkIndex}`),
-      verificationStatus: caseResult.evidenceGaps.length > 0 ? "con_advertencias" : "verificado",
-      summary: caseResult.executiveDiagnosis.slice(0, 150)
-    });
-    return res.json({
-      ...caseResult,
-      privateDocsAnalyzedCount: privateChunks.length
-    });
-  } catch (err) {
-    console.error("Case analysis error:", err);
-    return res.status(isTransientUpstreamError(err) ? 503 : 500).json({
-      error: formatFriendlyUpstreamError(err)
-    });
-  }
-});
-app.post("/api/documents/validate", aiRateLimiter, async (req, res) => {
-  try {
-    const workspaceId = sanitizeWorkspaceId(req);
-    const {
-      draftText,
-      docType = "Escrito Judicial",
-      materia = "Civil",
-      expedienteRef,
-      submitForHumanReview = false
-    } = req.body || {};
-    if (typeof draftText !== "string" || !draftText.trim()) {
-      return res.status(400).json({ error: "Se requiere el texto del borrador para validar." });
-    }
-    const validation = await runDocumentValidation(ai, {
-      draftText,
-      docType: String(docType),
-      materia: String(materia),
-      systemInstruction: SYSTEM_INSTRUCTION_BASE
-    });
-    let humanReviewItem = null;
-    if (submitForHumanReview) {
-      humanReviewItem = createHumanReviewItem(workspaceId, {
-        title: `${String(docType)} (${String(materia)})`,
+  });
+  app.post(
+    "/api/human-review",
+    requireAuth,
+    csrfGuard,
+    requireRole(["owner", "admin", "abogado", "asistente"]),
+    async (req, res) => {
+      const tenantId = req.auth.tenant.id;
+      const {
+        title,
+        docType = "Documento Jur\xEDdico",
+        materia = "Civil",
+        expedienteRef,
+        sourceAgent = "#11 Legal Drafting",
+        riskLevel = "alto",
+        contentPreview = "",
+        validationWarnings = []
+      } = req.body || {};
+      if (!title || typeof title !== "string") {
+        return res.status(400).json({ error: "Se requiere t\xEDtulo del documento para revisi\xF3n humana." });
+      }
+      const item = await createHumanReviewItem(tenantId, {
+        title: title.slice(0, 160),
         docType: String(docType),
         materia: String(materia),
         expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
-        sourceAgent: "#20 Legal Document Validator / #11 Drafting",
-        riskLevel: validation.missingPlaceholders.length > 0 ? "alto" : "medio",
-        contentPreview: draftText.slice(0, 2200),
-        validationWarnings: [
-          ...validation.missingPlaceholders.map((m) => `Campo pendiente: ${m}`),
-          ...validation.citationAlerts
-        ]
+        sourceAgent: String(sourceAgent),
+        riskLevel: riskLevel === "medio" ? "medio" : "alto",
+        contentPreview: String(contentPreview).slice(0, 4e3),
+        validationWarnings: Array.isArray(validationWarnings) ? validationWarnings.map(String) : []
       });
+      return res.json({ item });
     }
-    recordAuditEvent(workspaceId, {
-      actor: "Agentes #19 y #20 \xB7 Validaci\xF3n",
-      action: `Validaci\xF3n formal (${validation.scorePct}%) en ${String(docType)}`,
-      category: "validacion",
-      materia: String(materia),
-      agentsInvoked: ["#20 Legal Document Validator", "#19 Legal Style"],
-      expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
-      sourcesUsed: [],
-      verificationStatus: validation.missingPlaceholders.length > 0 ? "con_advertencias" : "verificado",
-      summary: `Puntaje ${validation.scorePct}% \xB7 Faltantes: ${validation.missingPlaceholders.length}`
-    });
+  );
+  app.post(
+    "/api/human-review/:id/decision",
+    requireAuth,
+    csrfGuard,
+    requireRole(["owner", "admin", "abogado"]),
+    async (req, res) => {
+      const tenantId = req.auth.tenant.id;
+      const { status, reviewerName, reviewerMatricula, decisionNotes } = req.body || {};
+      if (status !== "approved" && status !== "changes_requested" && status !== "rejected") {
+        return res.status(400).json({ error: "Estado de decisi\xF3n inv\xE1lido (approved, changes_requested o rejected)." });
+      }
+      if (!reviewerName || typeof reviewerName !== "string" || !reviewerName.trim()) {
+        return res.status(400).json({ error: "Se requiere el nombre del profesional revisor para aprobar o rechazar." });
+      }
+      const existing = await getHumanReviewById(tenantId, req.params.id);
+      if (!existing) {
+        return res.status(404).json({ error: "Solicitud de revisi\xF3n no encontrada en este espacio de trabajo." });
+      }
+      const updated = await submitHumanReviewDecision(tenantId, req.params.id, {
+        status,
+        reviewerUserId: req.auth.user.id,
+        reviewerName: reviewerName.trim(),
+        reviewerMatricula: typeof reviewerMatricula === "string" ? reviewerMatricula : void 0,
+        decisionNotes: typeof decisionNotes === "string" ? decisionNotes : void 0
+      });
+      return res.json({ item: updated });
+    }
+  );
+  app.get("/api/audit-trail", requireAuth, async (req, res) => {
+    const tenantId = req.auth.tenant.id;
+    const category = typeof req.query.category === "string" ? req.query.category : void 0;
+    const materia = typeof req.query.materia === "string" ? req.query.materia : void 0;
     return res.json({
-      ...validation,
-      humanReviewItem
+      workspaceId: tenantId,
+      entries: await getAuditTrail(tenantId, { category, materia, limit: 100 })
     });
-  } catch (err) {
-    console.error("Document validate error:", err);
-    return res.status(500).json({ error: formatFriendlyUpstreamError(err) });
-  }
-});
-app.post("/api/intake/triage", aiRateLimiter, async (req, res) => {
-  try {
-    const workspaceId = sanitizeWorkspaceId(req);
-    const {
-      description,
-      clientName = "Solicitante",
-      clientType = "Persona F\xEDsica"
-    } = req.body || {};
-    if (typeof description !== "string" || !description.trim()) {
-      return res.status(400).json({ error: "Describe el motivo de la consulta para ejecutar el triage." });
+  });
+  app.get("/api/privacy/compliance", requireAuth, async (req, res) => {
+    const tenantId = req.auth.tenant.id;
+    return res.json(await getPrivacyOverview(tenantId));
+  });
+  app.post(
+    "/api/privacy/compliance",
+    requireAuth,
+    csrfGuard,
+    requireRole(["owner", "admin", "abogado"]),
+    async (req, res) => {
+      const tenantId = req.auth.tenant.id;
+      const { action } = req.body || {};
+      if (action === "generate_policy") {
+        const policyDraft = await generatePrivacyPolicyDraft(
+          String(req.body?.organizationName || req.auth.tenant.name || ""),
+          tenantId
+        );
+        const review = await createHumanReviewItem(tenantId, {
+          title: `Aviso de Privacidad (${req.body?.organizationName || req.auth.tenant.name})`,
+          docType: "Aviso / Pol\xEDtica de Privacidad",
+          materia: "Constitucional",
+          sourceAgent: "#142 Privacy Policy Agent",
+          riskLevel: "medio",
+          contentPreview: policyDraft,
+          validationWarnings: [
+            "Verificar entrada en vigor oficial y reglamentaci\xF3n de la Ley 7593/2025 en BACN / Gaceta Oficial."
+          ]
+        });
+        return res.json({ policyDraft, humanReviewItem: review });
+      }
+      if (action === "report_incident") {
+        const { title, severity = "media", affectedScope, containmentActions, requiresAuthorityAssessment } = req.body || {};
+        if (!title || !affectedScope) {
+          return res.status(400).json({ error: "Se requiere t\xEDtulo y alcance afectado para registrar un incidente." });
+        }
+        const incident = await addBreachIncident(tenantId, {
+          title: String(title).slice(0, 140),
+          severity: ["baja", "media", "alta", "critica"].includes(severity) ? severity : "media",
+          affectedScope: String(affectedScope).slice(0, 300),
+          containmentActions: String(containmentActions || "Pendiente de contenci\xF3n inicial"),
+          requiresAuthorityAssessment: Boolean(requiresAuthorityAssessment)
+        });
+        return res.json({ incident });
+      }
+      return res.status(400).json({ error: "Acci\xF3n de cumplimiento no soportada." });
     }
-    if (!ai) {
-      return res.status(503).json({
-        error: "El triage automatizado requiere GEMINI_API_KEY en el servidor.",
-        code: "MISSING_API_KEY"
-      });
+  );
+  app.use("/api", (err, _req, res, _next) => {
+    if (err instanceof SyntaxError) {
+      return res.status(400).json({ error: "Cuerpo JSON malformado.", code: "INVALID_JSON" });
     }
-    const triage = await runClientTriage(ai, {
-      description,
-      clientName: String(clientName),
-      clientType: String(clientType),
-      systemInstruction: SYSTEM_INSTRUCTION_BASE
-    });
-    recordAuditEvent(workspaceId, {
-      actor: "Agentes #112, #122 y #128 \xB7 Triage",
-      action: `Triage completado (${triage.materiaRecomendada} \xB7 Urgencia: ${triage.urgencia})`,
-      category: "triage",
-      materia: triage.materiaRecomendada,
-      agentsInvoked: ["#112 Client Intake", "#122 Legal Triage", "#128 Document Collection"],
-      sourcesUsed: [],
-      verificationStatus: triage.urgencia === "critica_inmediata" ? "con_advertencias" : "verificado",
-      summary: triage.resumenEstructurado.slice(0, 150)
-    });
-    return res.json(triage);
-  } catch (err) {
-    console.error("Intake triage error:", err);
-    return res.status(isTransientUpstreamError(err) ? 503 : 500).json({
-      error: formatFriendlyUpstreamError(err)
-    });
-  }
-});
-app.get("/api/human-review", (req, res) => {
-  const workspaceId = sanitizeWorkspaceId(req);
-  return res.json({
-    workspaceId,
-    items: listHumanReviews(workspaceId)
+    return res.status(500).json({ error: "Error interno del servidor.", code: "INTERNAL_ERROR" });
   });
-});
-app.post("/api/human-review", (req, res) => {
-  const workspaceId = sanitizeWorkspaceId(req);
-  const {
-    title,
-    docType = "Documento Jur\xEDdico",
-    materia = "Civil",
-    expedienteRef,
-    sourceAgent = "#11 Legal Drafting",
-    riskLevel = "alto",
-    contentPreview = "",
-    validationWarnings = []
-  } = req.body || {};
-  if (!title || typeof title !== "string") {
-    return res.status(400).json({ error: "Se requiere t\xEDtulo del documento para revisi\xF3n humana." });
-  }
-  const item = createHumanReviewItem(workspaceId, {
-    title: title.slice(0, 160),
-    docType: String(docType),
-    materia: String(materia),
-    expedienteRef: typeof expedienteRef === "string" ? expedienteRef : void 0,
-    sourceAgent: String(sourceAgent),
-    riskLevel: riskLevel === "medio" ? "medio" : "alto",
-    contentPreview: String(contentPreview).slice(0, 4e3),
-    validationWarnings: Array.isArray(validationWarnings) ? validationWarnings.map(String) : []
-  });
-  return res.json({ item });
-});
-app.post("/api/human-review/:id/decision", (req, res) => {
-  const workspaceId = sanitizeWorkspaceId(req);
-  const { status, reviewerName, reviewerMatricula, decisionNotes } = req.body || {};
-  if (status !== "approved" && status !== "changes_requested" && status !== "rejected") {
-    return res.status(400).json({ error: "Estado de decisi\xF3n inv\xE1lido (approved, changes_requested o rejected)." });
-  }
-  if (!reviewerName || typeof reviewerName !== "string" || !reviewerName.trim()) {
-    return res.status(400).json({ error: "Se requiere el nombre del profesional revisor para aprobar o rechazar." });
-  }
-  const existing = getHumanReviewById(workspaceId, req.params.id);
-  if (!existing) {
-    return res.status(404).json({ error: "Solicitud de revisi\xF3n no encontrada en este espacio de trabajo." });
-  }
-  const updated = submitHumanReviewDecision(workspaceId, req.params.id, {
-    status,
-    reviewerName: reviewerName.trim(),
-    reviewerMatricula: typeof reviewerMatricula === "string" ? reviewerMatricula : void 0,
-    decisionNotes: typeof decisionNotes === "string" ? decisionNotes : void 0
-  });
-  return res.json({ item: updated });
-});
-app.get("/api/audit-trail", (req, res) => {
-  const workspaceId = sanitizeWorkspaceId(req);
-  const category = typeof req.query.category === "string" ? req.query.category : void 0;
-  const materia = typeof req.query.materia === "string" ? req.query.materia : void 0;
-  return res.json({
-    workspaceId,
-    entries: getAuditTrail(workspaceId, { category, materia, limit: 100 })
-  });
-});
-app.get("/api/normative/updates", async (_req, res) => {
-  const feed = await getNormativeUpdatesFeed();
-  return res.json(feed);
-});
-app.get("/api/privacy/compliance", (req, res) => {
-  const workspaceId = sanitizeWorkspaceId(req);
-  return res.json(getPrivacyOverview(workspaceId));
-});
-app.post("/api/privacy/compliance", (req, res) => {
-  const workspaceId = sanitizeWorkspaceId(req);
-  const { action } = req.body || {};
-  if (action === "generate_policy") {
-    const policyDraft = generatePrivacyPolicyDraft(
-      String(req.body?.organizationName || ""),
-      workspaceId
-    );
-    const review = createHumanReviewItem(workspaceId, {
-      title: `Aviso de Privacidad (${req.body?.organizationName || workspaceId})`,
-      docType: "Aviso / Pol\xEDtica de Privacidad",
-      materia: "Constitucional",
-      sourceAgent: "#142 Privacy Policy Agent",
-      riskLevel: "medio",
-      contentPreview: policyDraft,
-      validationWarnings: [
-        "Verificar entrada en vigor oficial y reglamentaci\xF3n de la Ley 7593/2025 en BACN / Gaceta Oficial."
-      ]
-    });
-    return res.json({ policyDraft, humanReviewItem: review });
-  }
-  if (action === "report_incident") {
-    const { title, severity = "media", affectedScope, containmentActions, requiresAuthorityAssessment } = req.body || {};
-    if (!title || !affectedScope) {
-      return res.status(400).json({ error: "Se requiere t\xEDtulo y alcance afectado para registrar un incidente." });
-    }
-    const incident = addBreachIncident(workspaceId, {
-      title: String(title).slice(0, 140),
-      severity: ["baja", "media", "alta", "critica"].includes(severity) ? severity : "media",
-      affectedScope: String(affectedScope).slice(0, 300),
-      containmentActions: String(containmentActions || "Pendiente de contenci\xF3n inicial"),
-      requiresAuthorityAssessment: Boolean(requiresAuthorityAssessment)
-    });
-    return res.json({ incident });
-  }
-  return res.status(400).json({ error: "Acci\xF3n de cumplimiento no soportada." });
-});
+  return app;
+}
 async function startServer() {
+  const PORT = Number(process.env.PORT) || 3e3;
+  const app = createApp();
   const httpServer = http.createServer(app);
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
@@ -4313,17 +7106,21 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.resolve(__dirname, "dist")));
-    app.get("*", (_req, res) => {
-      res.sendFile(path.resolve(__dirname, "dist", "index.html"));
-    });
+    const distDir = path2.resolve(__dirname, "dist");
+    if (fs2.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get("*", (_req, res) => {
+        res.sendFile(path2.resolve(distDir, "index.html"));
+      });
+    }
   }
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`LexIAParaguay Server running on http://0.0.0.0:${PORT}`);
   });
 }
-startServer();
+if (process.env.LEXIA_NO_LISTEN !== "true") {
+  void startServer();
+}
 export {
-  MODEL_MODE_PROFILES,
-  getSafeFastApiBaseUrl
+  createApp
 };

@@ -1,7 +1,8 @@
-import type { GoogleGenAI } from '@google/genai';
+import type { AIProvider } from './aiProvider';
 import {
   AGENT_CATALOG_54,
   detectParaguayProfiles,
+  getAgentsVerificationSummary,
   type ParaguayProfileSpec,
 } from './agentsRegistry';
 import {
@@ -9,10 +10,14 @@ import {
   retrievePrivateDocChunks,
   type PrivateDocChunk,
 } from './knowledgeService';
+import {
+  extractDeterministicLegalEntities,
+  extractDocumentTextLocally,
+} from './ocrService';
 
 /**
  * Orquestador Jurídico Maestro (#151), Verificación Post-Respuesta (#9, #152, #153, #154)
- * y Motores Especializados sobre Gemini Interactions API (ai.interactions.create, store: false).
+ * y Motores Especializados desacoplados mediante AIProvider (Ollama local prioritario / Gemini opcional).
  */
 
 export type LegalIntentType =
@@ -150,7 +155,6 @@ export function verifyLegalResponse(params: {
   const lowerText = text.toLowerCase();
   const knownCorpusLaws = findKnownLawReferencesInCorpus();
 
-  // Detectar citas de leyes y artículos en la respuesta generada
   const lawMatches = Array.from(
     new Set(text.match(/(?:Ley\s*(?:N[°º]\s*)?\d+\/\d{2,4}|Constituci[oó]n\s+Nacional)/gi) || [])
   ).slice(0, 12);
@@ -192,7 +196,6 @@ export function verifyLegalResponse(params: {
     }
   }
 
-  // Verificar si cita fallos CSJ y exige comprobación oficial si no hay fuente literal
   const mentionsRuling = /(acuerdo y sentencia|a\.?\s*y\s*s\.?|a\.?\s*i\.?\s*n[°º]?)/i.test(text);
   const explicitlyFlagsUncertainty =
     /(no puedo verificar|verificar en|fuente oficial|bacn|csj\.gov\.py|pj\.gov\.py|no consta|sujeto a verificaci)/i.test(
@@ -243,61 +246,7 @@ export function verifyLegalResponse(params: {
   };
 }
 
-// --- Helper común para Gemini Interactions API ---
-async function runInteractionJson<T>(
-  ai: GoogleGenAI,
-  params: {
-    model?: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
-    thinkingLevel?: 'low' | 'medium' | 'high';
-    systemInstruction: string;
-    input: unknown;
-    schema: Record<string, unknown>;
-  }
-): Promise<T> {
-  const model = params.model || 'gemini-3.5-flash-lite';
-  const createCall = async () =>
-    ai.interactions.create({
-      model,
-      store: false,
-      system_instruction: params.systemInstruction,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      input: params.input as any,
-      ...(model === 'gemini-4-hydrogen'
-        ? {
-            generation_config: {
-              thinking_level: params.thinkingLevel || 'low',
-            },
-          }
-        : {
-            generation_config: {
-              temperature: 0.15,
-            },
-          }),
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: params.schema,
-      },
-    });
-
-  let interaction;
-  try {
-    interaction = await createCall();
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err || '');
-    if (/503|UNAVAILABLE|429|RESOURCE_EXHAUSTED/i.test(msg)) {
-      await new Promise((r) => setTimeout(r, 650));
-      interaction = await createCall();
-    } else {
-      throw err;
-    }
-  }
-
-  const rawText = (interaction.output_text || '{}').trim();
-  return JSON.parse(rawText) as T;
-}
-
-// --- 1) OCR Multimodal + Clasificación + Extracción + Resumen (#101, #102, #103, #104) ---
+// --- 1) Extracción Local PDF/Tesseract + Clasificación/Resumen IA opcional (#101-#104) ---
 export interface OcrExtractResult {
   extractedText: string;
   classification: {
@@ -314,81 +263,126 @@ export interface OcrExtractResult {
   };
   summary: string;
   readableQuality: 'alta' | 'media' | 'parcial';
+  ocrMethod: 'pdf_native' | 'tesseract_ocr' | 'plain_text';
+  ocrConfidence: number | null;
+  pages: Array<{
+    pageNumber: number;
+    extractionMethod: 'pdf_native' | 'tesseract_ocr' | 'plain_text';
+    confidence: number | null;
+    textContent: string;
+  }>;
   notes: string;
+  sha256: string;
 }
 
-export async function runMultimodalOcrAndExtract(
-  ai: GoogleGenAI,
+export async function runLocalOcrAndSemanticExtract(
+  provider: AIProvider | null,
   params: {
     fileName: string;
-    mimeType?: string;
-    base64Data?: string;
-    rawText?: string;
+    buffer: Buffer;
+    declaredMime?: string;
     systemInstruction: string;
+    tenantId?: string;
   }
 ): Promise<OcrExtractResult> {
-  const promptText = `Ejecuta los agentes de procesamiento documental jurídico (#101 Legal OCR, #102 Document Classification, #103 Document Extraction, #104 Document Summarization) para el archivo "${params.fileName.slice(0, 120)}" bajo Derecho Paraguayo.
+  // Paso 1: Extracción real en servidor (pdf-parse v2 para PDFs digitales, Tesseract para imágenes/escaneos, UTF-8 para texto)
+  const localOut = await extractDocumentTextLocally({
+    buffer: params.buffer,
+    fileName: params.fileName,
+    declaredMime: params.declaredMime,
+  });
 
-Reglas estrictas:
-- Si recibes PDF o imagen escaneada, transcribe el texto visible fielmente e inserta marcadores aproximados "[Página 1]", "[Página 2]" cuando distingas cortes de página.
-- NO inventes palabras, cédulas, RUC, fechas ni montos ilegibles; marca cualquier segmento ilegible como "[ILEGIBLE]".
-- Clasifica tipo de documento y fuero paraguayo probable.
-- Extrae exclusivamente partes, fechas, expedientes, montos y obligaciones literalmente presentes en el documento.
-- Elabora un resumen ejecutivo objetivo diferenciando hechos del texto de observaciones.`;
+  const detEntities = extractDeterministicLegalEntities(localOut.extractedText);
 
-  let inputPayload: unknown;
-  if (params.base64Data && params.mimeType) {
-    const cleanBase64 = params.base64Data.includes(',')
-      ? params.base64Data.split(',')[1]
-      : params.base64Data;
-    const isImage = params.mimeType.startsWith('image/');
-    inputPayload = [
-      {
-        type: isImage ? 'image' : 'document',
-        mime_type: params.mimeType,
-        data: cleanBase64,
-      },
-      { type: 'text', text: promptText },
-    ];
-  } else {
-    inputPayload = `${promptText}\n\nTexto provisto:\n"""\n${(params.rawText || '').slice(0, 22000)}\n"""`;
+  const fallbackClassification = {
+    docType:
+      localOut.detectedMimeType === 'application/pdf'
+        ? 'Documento PDF procesado'
+        : localOut.detectedMimeType.startsWith('image/')
+          ? 'Documento escaneado (OCR Tesseract)'
+          : 'Documento de texto',
+    fueroProbable: 'General',
+    confidence: `extracción_${localOut.ocrMethod}`,
+  };
+
+  let classification = fallbackClassification;
+  let entities = detEntities;
+  let summary = localOut.notes;
+  let extraNotes = localOut.notes;
+
+  // Paso 2: Si el proveedor IA configurado está disponible, enriquecer clasificación/entidades/resumen sin alterar el texto fiel extraído
+  if (provider) {
+    try {
+      const semantic = await provider.generateJson<{
+        classification: OcrExtractResult['classification'];
+        entities: OcrExtractResult['entities'];
+        summary: string;
+        notes: string;
+      }>({
+        mode: 'AnalisisDocumental',
+        tenantId: params.tenantId,
+        endpoint: '/api/documents/ocr-extract',
+        systemInstruction: params.systemInstruction,
+        prompt: `Clasifica y resume objetivamente el texto ya extraído de "${params.fileName.slice(0, 120)}" bajo Derecho Paraguayo.
+Reglas:
+- Extrae exclusivamente partes, fechas, expedientes, montos en Gs. y obligaciones que consten literalmente en el texto.
+- NO inventes datos faltantes.
+
+Texto extraído:
+"""
+${localOut.extractedText.slice(0, 16000)}
+"""`,
+        schema: {
+          type: 'object',
+          properties: {
+            classification: {
+              type: 'object',
+              properties: {
+                docType: { type: 'string' },
+                fueroProbable: { type: 'string' },
+                confidence: { type: 'string' },
+              },
+              required: ['docType', 'fueroProbable', 'confidence'],
+            },
+            entities: {
+              type: 'object',
+              properties: {
+                parties: { type: 'array', items: { type: 'string' } },
+                dates: { type: 'array', items: { type: 'string' } },
+                expedienteNumbers: { type: 'array', items: { type: 'string' } },
+                amountsGs: { type: 'array', items: { type: 'string' } },
+                obligations: { type: 'array', items: { type: 'string' } },
+              },
+              required: ['parties', 'dates', 'expedienteNumbers', 'amountsGs', 'obligations'],
+            },
+            summary: { type: 'string' },
+            notes: { type: 'string' },
+          },
+          required: ['classification', 'entities', 'summary', 'notes'],
+        },
+      });
+      if (semantic.data.classification) classification = semantic.data.classification;
+      if (semantic.data.entities) entities = semantic.data.entities;
+      if (semantic.data.summary) summary = semantic.data.summary;
+      if (semantic.data.notes) extraNotes = `${localOut.notes} · ${semantic.data.notes}`;
+    } catch {
+      // Mantiene extracción determinística local real aun si Ollama/IA no está activo
+      extraNotes = `${localOut.notes} (Clasificación semántica IA omitida: proveedor IA no disponible; entidades detectadas de forma determinística).`;
+    }
   }
 
-  return runInteractionJson<OcrExtractResult>(ai, {
-    model: 'gemini-3.5-flash-lite',
-    systemInstruction: params.systemInstruction,
-    input: inputPayload,
-    schema: {
-      type: 'object',
-      properties: {
-        extractedText: { type: 'string' },
-        classification: {
-          type: 'object',
-          properties: {
-            docType: { type: 'string' },
-            fueroProbable: { type: 'string' },
-            confidence: { type: 'string' },
-          },
-          required: ['docType', 'fueroProbable', 'confidence'],
-        },
-        entities: {
-          type: 'object',
-          properties: {
-            parties: { type: 'array', items: { type: 'string' } },
-            dates: { type: 'array', items: { type: 'string' } },
-            expedienteNumbers: { type: 'array', items: { type: 'string' } },
-            amountsGs: { type: 'array', items: { type: 'string' } },
-            obligations: { type: 'array', items: { type: 'string' } },
-          },
-          required: ['parties', 'dates', 'expedienteNumbers', 'amountsGs', 'obligations'],
-        },
-        summary: { type: 'string' },
-        readableQuality: { type: 'string', enum: ['alta', 'media', 'parcial'] },
-        notes: { type: 'string' },
-      },
-      required: ['extractedText', 'classification', 'entities', 'summary', 'readableQuality', 'notes'],
-    },
-  });
+  return {
+    extractedText: localOut.extractedText,
+    classification,
+    entities,
+    summary,
+    readableQuality: localOut.readableQuality,
+    ocrMethod: localOut.ocrMethod,
+    ocrConfidence: localOut.ocrConfidence,
+    pages: localOut.pages,
+    notes: extraNotes,
+    sha256: localOut.sha256,
+  };
 }
 
 // --- 2) Document Intelligence Q&A aislado sobre RAG privado (#110) ---
@@ -400,31 +394,33 @@ export interface PrivateDocQAResult {
 }
 
 export async function runPrivateDocumentQA(
-  ai: GoogleGenAI,
+  provider: AIProvider,
   params: {
-    workspaceId: string;
+    tenantId: string;
     question: string;
     expedienteRef?: string;
     docId?: string;
     systemInstruction: string;
   }
-): Promise<PrivateDocQAResult & { retrievedChunksCount: number }> {
-  const chunks = retrievePrivateDocChunks({
-    workspaceId: params.workspaceId,
+): Promise<PrivateDocQAResult & { retrievedChunksCount: number; retrievalMode: string }> {
+  const chunks = await retrievePrivateDocChunks({
+    tenantId: params.tenantId,
     query: params.question,
     expedienteRef: params.expedienteRef,
     docId: params.docId,
     limit: 6,
+    aiProvider: provider,
   });
 
   if (chunks.length === 0) {
     return {
       answer:
-        'No existen fragmentos indexados en este espacio de trabajo para responder con respaldo documental. Sube o indexa primero un documento mediante OCR o Texto en DocumentosView.',
+        'No existen fragmentos indexados en este espacio organizacional para responder con respaldo documental. Sube o indexa primero un documento en Documentos y SHA-256.',
       citations: [],
       missingInformation: ['Sin documentos indexados en el alcance seleccionado.'],
       confidenceLevel: 'insuficiente',
       retrievedChunksCount: 0,
+      retrievalMode: 'empty',
     };
   }
 
@@ -442,13 +438,15 @@ Reglas:
 - Cada afirmación fáctica debe citar exactamente [NombreArchivo | Frag. X | Pág. ~Y].
 - Si un dato no aparece en los fragmentos, indícalo en missingInformation y NO lo supongas.
 
-Fragmentos privados del estudio (workspace aislado):
+Fragmentos privados del estudio (organización aislada):
 ${contextStr}`;
 
-  const result = await runInteractionJson<PrivateDocQAResult>(ai, {
-    model: 'gemini-3.5-flash-lite',
+  const result = await provider.generateJson<PrivateDocQAResult>({
+    mode: 'AnalisisDocumental',
+    tenantId: params.tenantId,
+    endpoint: '/api/documents/qa',
     systemInstruction: params.systemInstruction,
-    input: prompt,
+    prompt,
     schema: {
       type: 'object',
       properties: {
@@ -471,7 +469,11 @@ ${contextStr}`;
     },
   });
 
-  return { ...result, retrievedChunksCount: chunks.length };
+  return {
+    ...result.data,
+    retrievedChunksCount: chunks.length,
+    retrievalMode: chunks[0]?.retrievalMode || 'lexical',
+  };
 }
 
 // --- 3) Analizador Contractual Especializado & Riesgos (#21, #23) ---
@@ -499,12 +501,13 @@ export interface ContractAnalysisResult {
 }
 
 export async function runContractAnalysis(
-  ai: GoogleGenAI,
+  provider: AIProvider,
   params: {
     documentText: string;
     documentName: string;
     partyRole?: string;
     systemInstruction: string;
+    tenantId?: string;
   }
 ): Promise<ContractAnalysisResult> {
   const prompt = `Ejecuta los agentes #21 Contract Analyzer y #23 Contract Risk sobre el documento "${params.documentName.slice(0, 120)}" bajo legislación de la República del Paraguay (Código Civil Ley 1183/85, Código del Trabajo Ley 213/93, Ley 1034/83, Ley 6822/21 según corresponda).
@@ -520,10 +523,12 @@ Texto del contrato:
 ${params.documentText.slice(0, 16000)}
 """`;
 
-  return runInteractionJson<ContractAnalysisResult>(ai, {
-    model: 'gemini-3.5-flash-lite',
+  const res = await provider.generateJson<ContractAnalysisResult>({
+    mode: 'AnalisisDocumental',
+    tenantId: params.tenantId,
+    endpoint: '/api/contracts/analyze',
     systemInstruction: params.systemInstruction,
-    input: prompt,
+    prompt,
     schema: {
       type: 'object',
       properties: {
@@ -583,6 +588,8 @@ ${params.documentText.slice(0, 16000)}
       ],
     },
   });
+
+  return res.data;
 }
 
 // --- 4) Análisis Integral de Caso + Cronología + Evidencia (#32, #38, #106, #37) ---
@@ -606,7 +613,7 @@ export interface CaseAnalysisResult {
 }
 
 export async function runCaseAnalysis(
-  ai: GoogleGenAI,
+  provider: AIProvider,
   params: {
     expediente: {
       expediente: string;
@@ -619,6 +626,7 @@ export async function runCaseAnalysis(
     privateChunks: PrivateDocChunk[];
     focus?: string;
     systemInstruction: string;
+    tenantId?: string;
   }
 ): Promise<CaseAnalysisResult> {
   const docsBlock =
@@ -644,10 +652,12 @@ Reglas:
 - NO inventes fechas, pruebas ni actuaciones inexistentes. Si falta prueba documental, decláralo en evidenceGaps y marca status "faltante".
 - Propón tareas accionables concretas (sin crear fechas ficticias).`;
 
-  return runInteractionJson<CaseAnalysisResult>(ai, {
-    model: 'gemini-3.5-flash-lite',
+  const res = await provider.generateJson<CaseAnalysisResult>({
+    mode: 'AnalisisDocumental',
+    tenantId: params.tenantId,
+    endpoint: '/api/cases/analyze',
     systemInstruction: params.systemInstruction,
-    input: prompt,
+    prompt,
     schema: {
       type: 'object',
       properties: {
@@ -711,6 +721,8 @@ Reglas:
       ],
     },
   });
+
+  return res.data;
 }
 
 // --- 5) Validación Formal y Estilo Forense PY (#19, #20) ---
@@ -724,15 +736,15 @@ export interface DocumentValidationResult {
 }
 
 export async function runDocumentValidation(
-  ai: GoogleGenAI | null,
+  provider: AIProvider | null,
   params: {
     draftText: string;
     docType: string;
     materia: string;
     systemInstruction: string;
+    tenantId?: string;
   }
 ): Promise<DocumentValidationResult> {
-  // Validación determinística base (#20)
   const placeholders = Array.from(
     new Set(params.draftText.match(/\[COMPLETAR:[^\]]+\]/gi) || [])
   );
@@ -783,15 +795,17 @@ export async function runDocumentValidation(
   let styleSuggestions: string[] = [];
   let citationAlerts: string[] = [];
 
-  if (ai) {
+  if (provider) {
     try {
-      const llmAudit = await runInteractionJson<{
+      const llmAudit = await provider.generateJson<{
         styleSuggestions: string[];
         citationAlerts: string[];
-      }>(ai, {
-        model: 'gemini-3.5-flash-lite',
+      }>({
+        mode: 'RedactorForense',
+        tenantId: params.tenantId,
+        endpoint: '/api/documents/validate',
         systemInstruction: params.systemInstruction,
-        input: `Revisa brevemente como agente #19 Legal Style y #20 Validator el siguiente borrador "${params.docType}" (${params.materia}) en Paraguay. Señala mejoras puntuales de estilo forense y posibles alertas de citas normativas a confirmar en BACN/CSJ:\n\n${params.draftText.slice(0, 9000)}`,
+        prompt: `Revisa brevemente como agente #19 Legal Style y #20 Validator el siguiente borrador "${params.docType}" (${params.materia}) en Paraguay. Señala mejoras puntuales de estilo forense y posibles alertas de citas normativas a confirmar en BACN/CSJ:\n\n${params.draftText.slice(0, 9000)}`,
         schema: {
           type: 'object',
           properties: {
@@ -801,12 +815,15 @@ export async function runDocumentValidation(
           required: ['styleSuggestions', 'citationAlerts'],
         },
       });
-      styleSuggestions = llmAudit.styleSuggestions || [];
-      citationAlerts = llmAudit.citationAlerts || [];
+      styleSuggestions = llmAudit.data.styleSuggestions || [];
+      citationAlerts = llmAudit.data.citationAlerts || [];
     } catch {
       styleSuggestions = ['Verificar concordancia entre hechos narrados y petitorio final en lenguaje forense paraguayo.'];
       citationAlerts = ['Contrastar artículos citados en BACN (bacn.gov.py) antes de firmar.'];
     }
+  } else {
+    styleSuggestions = ['Validación estructural determinística completada (revisión de estilo IA opcional).'];
+    citationAlerts = ['Contrastar artículos citados en BACN (bacn.gov.py) antes de firmar.'];
   }
 
   if (citationAlerts.length > 0 && scorePct > 85) {
@@ -843,12 +860,13 @@ export interface ClientTriageResult {
 }
 
 export async function runClientTriage(
-  ai: GoogleGenAI,
+  provider: AIProvider,
   params: {
     description: string;
     clientName: string;
     clientType: string;
     systemInstruction: string;
+    tenantId?: string;
   }
 ): Promise<ClientTriageResult> {
   const prompt = `Ejecuta los agentes #112 Client Intake, #122 Legal Triage y #128 Document Collection para un nuevo asunto en Paraguay:
@@ -861,10 +879,12 @@ Reglas:
 - Genera lista realista de documentos que el cliente debe aportar en Paraguay.
 - NO inventes fechas ni montos.`;
 
-  return runInteractionJson<ClientTriageResult>(ai, {
-    model: 'gemini-3.5-flash-lite',
+  const res = await provider.generateJson<ClientTriageResult>({
+    mode: 'AnalisisDocumental',
+    tenantId: params.tenantId,
+    endpoint: '/api/intake/triage',
     systemInstruction: params.systemInstruction,
-    input: prompt,
+    prompt,
     schema: {
       type: 'object',
       properties: {
@@ -910,15 +930,13 @@ Reglas:
       ],
     },
   });
+
+  return res.data;
 }
 
-export function getOrchestratorSummary() {
-  return {
-    totalCatalogAgents: AGENT_CATALOG_54.length,
-    operationalCount: AGENT_CATALOG_54.filter((a) => a.status === 'Operativo').length,
-    partialCount: AGENT_CATALOG_54.filter((a) => a.status === 'Parcialmente operativo').length,
-    externalPendingCount: AGENT_CATALOG_54.filter(
-      (a) => a.status === 'Pendiente de conector externo'
-    ).length,
-  };
+export function getOrchestratorSummary(options?: {
+  aiHealthy?: boolean;
+  dbPersistent?: boolean;
+}) {
+  return getAgentsVerificationSummary(options);
 }

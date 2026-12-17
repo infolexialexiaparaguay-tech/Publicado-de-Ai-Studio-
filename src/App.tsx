@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { AccesoUsuarioModal, type UserSession } from './components/AccesoUsuarioModal';
 import {
-  type WorkspaceSectionId,
-} from './config/integration';
-import { persistenceService, setWorkspaceScope } from './services/persistence';
+  AccesoUsuarioModal,
+  mapAuthResponseToUserSession,
+  type UserSession,
+} from './components/AccesoUsuarioModal';
+import { type WorkspaceSectionId } from './config/integration';
+import { authService, persistenceService } from './services/persistence';
 import ExistingAppWorkspace from './ExistingAppWorkspace';
 
 const VALID_WORKSPACE_SECTIONS: WorkspaceSectionId[] = [
@@ -16,6 +18,7 @@ const VALID_WORKSPACE_SECTIONS: WorkspaceSectionId[] = [
   'expedientes',
   'herramientas',
   'automatizaciones',
+  'agentes',
   'modulos',
   'configuracion',
   'audit',
@@ -46,7 +49,6 @@ function parseSectionFromLocation(): WorkspaceSectionId {
       return seg;
     }
   }
-  // Hash ancla dentro de Inicio (#arquitectura, #modulos, #lexia-ai, etc.)
   return 'dashboard';
 }
 
@@ -56,12 +58,7 @@ export default function App() {
     return saved === 'dark' ? 'dark' : 'light';
   });
 
-  const [currentUser, setCurrentUser] = useState<UserSession | null>(() => {
-    const stored = persistenceService.readSync<UserSession | null>('session', null);
-    if (stored?.email) setWorkspaceScope(stored.email);
-    return stored;
-  });
-
+  const [currentUser, setCurrentUser] = useState<UserSession | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSectionId>(() =>
     parseSectionFromLocation()
@@ -69,15 +66,15 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    void persistenceService.hydrate<UserSession>('session').then((remoteUser) => {
-      if (active && remoteUser && remoteUser.email) {
-        setWorkspaceScope(remoteUser.email);
-        setCurrentUser(remoteUser);
-      }
-    });
-    void persistenceService.hydrate<'light' | 'dark'>('theme').then((remoteTheme) => {
-      if (active && (remoteTheme === 'dark' || remoteTheme === 'light')) {
-        setTheme(remoteTheme);
+    void authService.me().then(async (res) => {
+      if (!active) return;
+      const mapped = mapAuthResponseToUserSession(res);
+      setCurrentUser(mapped);
+      if (mapped) {
+        const remoteTheme = await persistenceService.hydrate<'light' | 'dark'>('theme');
+        if (active && (remoteTheme === 'dark' || remoteTheme === 'light')) {
+          setTheme(remoteTheme);
+        }
       }
     });
     return () => {
@@ -92,7 +89,7 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
-    persistenceService.write('theme', theme);
+    void persistenceService.write('theme', theme);
   }, [theme]);
 
   useEffect(() => {
@@ -134,9 +131,8 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleLogout = () => {
-    persistenceService.remove('session');
-    setWorkspaceScope('default');
+  const handleLogout = async () => {
+    await authService.logout();
     setCurrentUser(null);
   };
 
@@ -149,7 +145,7 @@ export default function App() {
         onToggleTheme={handleToggleTheme}
         currentUser={currentUser}
         onOpenAuthModal={() => setShowAuthModal(true)}
-        onLogout={handleLogout}
+        onLogout={() => void handleLogout()}
       />
 
       {showAuthModal && (

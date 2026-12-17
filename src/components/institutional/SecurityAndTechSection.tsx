@@ -106,7 +106,7 @@ export const SecurityAndTechSection: React.FC = () => {
               </p>
             </div>
             <p className="text-xs font-mono-tech text-[var(--text-3)] max-w-xs">
-              Frontend Web & PWA · Backend API · Supabase PostgreSQL · pgvector · AI Gateway
+              Frontend Web & PWA · Backend API · PostgreSQL RLS · pgvector · Ollama / Gemini · OCR Local
             </p>
           </div>
 

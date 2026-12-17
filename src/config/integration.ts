@@ -2,8 +2,8 @@
  * Configuración central de navegación interna e integraciones técnicas de LEXIAPARAGUAY.
  *
  * Toda la experiencia jurídica funciona integrada dentro de la misma aplicación.
- * No se realizan redirecciones externas hacia aplicaciones separadas para usar
- * herramientas jurídicas internas.
+ * La autenticación, sesiones HttpOnly y aislamiento multi-tenant residen exclusivamente
+ * en el backend Express conectado a PostgreSQL.
  */
 
 export type WorkspaceSectionId =
@@ -40,16 +40,24 @@ export type AppEntryIntent =
 export interface IntegrationConfig {
   API_URL: string;
   ENDPOINTS: {
+    authRegister: string;
+    authLogin: string;
+    authLogout: string;
+    authMe: string;
+    tenantsMe: string;
+    tenantsMembers: string;
     chat: string;
     chatStream: string;
     panel: string;
     health: string;
+    ready: string;
     state: string;
     analyzeDocument: string;
     draftDocument: string;
     leadWebhook: string;
     agentsGovernance: string;
     documentsIndexed: string;
+    documentsJobs: string;
     documentsOcrExtract: string;
     documentsQa: string;
     documentsValidate: string;
@@ -59,28 +67,38 @@ export interface IntegrationConfig {
     humanReview: string;
     auditTrail: string;
     normativeUpdates: string;
+    normativeSources: string;
+    normativeImport: string;
     privacyCompliance: string;
   };
-  SUPABASE_CLIENT_URL: string;
-  SUPABASE_CLIENT_ANON_KEY: string;
   EXTERNAL_REFERENCE_PORTAL: string;
-  SUPABASE_COMPATIBLE: boolean;
-  FIREBASE_COMPATIBLE: boolean;
+  POSTGRES_SELF_HOSTED: boolean;
+  OLLAMA_FIRST_AI: boolean;
 }
 
 export const INTEGRATION_CONFIG: IntegrationConfig = {
-  API_URL: (import.meta.env.VITE_API_URL as string | undefined)?.trim() || '',
+  API_URL: (
+    (import.meta as unknown as { env?: Record<string, string | undefined> })?.env?.VITE_API_URL || ''
+  ).trim(),
   ENDPOINTS: {
+    authRegister: '/api/auth/register',
+    authLogin: '/api/auth/login',
+    authLogout: '/api/auth/logout',
+    authMe: '/api/auth/me',
+    tenantsMe: '/api/tenants/me',
+    tenantsMembers: '/api/tenants/members',
     chat: '/api/chat',
     chatStream: '/api/chat/stream',
     panel: '/api/panel',
     health: '/api/health',
+    ready: '/api/ready',
     state: '/api/state',
     analyzeDocument: '/api/analyze-document',
     draftDocument: '/api/draft-document',
     leadWebhook: '/api/lead-webhook',
     agentsGovernance: '/api/agents/governance',
     documentsIndexed: '/api/documents/indexed',
+    documentsJobs: '/api/documents/jobs',
     documentsOcrExtract: '/api/documents/ocr-extract',
     documentsQa: '/api/documents/qa',
     documentsValidate: '/api/documents/validate',
@@ -90,14 +108,13 @@ export const INTEGRATION_CONFIG: IntegrationConfig = {
     humanReview: '/api/human-review',
     auditTrail: '/api/audit-trail',
     normativeUpdates: '/api/normative/updates',
+    normativeSources: '/api/normative/sources',
+    normativeImport: '/api/normative/import',
     privacyCompliance: '/api/privacy/compliance',
   },
-  SUPABASE_CLIENT_URL: (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '',
-  SUPABASE_CLIENT_ANON_KEY:
-    (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '',
   EXTERNAL_REFERENCE_PORTAL: 'https://www.bacn.gov.py/leyes-paraguayas',
-  SUPABASE_COMPATIBLE: true,
-  FIREBASE_COMPATIBLE: true,
+  POSTGRES_SELF_HOSTED: true,
+  OLLAMA_FIRST_AI: true,
 };
 
 export function mapIntentToWorkspaceSection(intent: AppEntryIntent): WorkspaceSectionId {
